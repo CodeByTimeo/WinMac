@@ -63,6 +63,9 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
+        // As when the title frees memory: a test that failed leaves wraps, and the next one given this address would
+        // read through them.
+        memory::unwrap(self.at as usize, self.len);
         // SAFETY: our allocation, no longer used.
         unsafe { VirtualFree(self.at.cast(), 0, MEM_RELEASE) };
     }

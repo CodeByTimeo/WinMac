@@ -4972,6 +4972,32 @@ mod tests {
 
     use super::*;
 
+    /// Committed memory of our own, named as a title buffer: what is made from it leaves no window over memory another
+    /// test takes after it (`pages::name_holding`). Its wraps and its name go before it does, in a test that fails too.
+    struct TitleMemory {
+        at: u64,
+        len: usize,
+    }
+
+    impl TitleMemory {
+        fn new(len: usize) -> Self {
+            // SAFETY: a fresh allocation of ours.
+            let at = unsafe { VirtualAlloc(std::ptr::null(), len, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
+            assert_ne!(at, 0);
+            pages::name_buffer(at, len as u64);
+            Self { at, len }
+        }
+    }
+
+    impl Drop for TitleMemory {
+        fn drop(&mut self) {
+            crate::metal::memory::unwrap(self.at as usize, self.len);
+            pages::buffer_released(self.at, self.len as u64);
+            // SAFETY: our allocation, no longer wrapped.
+            unsafe { VirtualFree(self.at as *mut _, 0, MEM_RELEASE) };
+        }
+    }
+
     #[test]
     fn aligned_buffer_records_spread_across_initial_buckets() {
         use std::hash::BuildHasher;
@@ -5010,9 +5036,9 @@ mod tests {
             println!("SKIPPED scratch_handles_multiple_stripes_and_alternating_batch_sizes: no Metal bridge");
             return;
         };
-        // SAFETY: allocate a fresh range to back the constant views.
-        let at = unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
-        assert_ne!(at, 0);
+        // To back the constant views.
+        let memory = TitleMemory::new(1 << 16);
+        let at = memory.at;
         crate::metal::memory::wrap(at as usize, 1 << 16);
         let mut records = [[0u32; 8]; 260];
         let step = size_of::<[u32; 8]>() as u64;
@@ -5046,9 +5072,7 @@ mod tests {
             }
         }
         crate::ab::force(None, false);
-        crate::metal::memory::unwrap(at as usize, 0);
-        // SAFETY: our allocation, no longer wrapped or referenced by the heap.
-        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+        drop(memory);
     }
 
     /// Fixed work for eight recorders, independent of camera, GPU load and frame pacing.
@@ -5202,19 +5226,15 @@ mod tests {
     /// wrapped, and its slot waits on the rest, else it stays cut when the
     /// rest arrives.
     fn partly_wrapped_view_waits(name: &str, make: fn(u64, &mut SlotMeta) -> Entry) {
-        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
         if crate::metal::metal().is_none() {
             println!("SKIPPED {name}: no Metal bridge");
             return;
         }
-        // SAFETY: a fresh allocation of ours.
-        let at = unsafe { VirtualAlloc(std::ptr::null(), 2 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
+        let memory = TitleMemory::new(2 << 16);
+        let at = memory.at;
         crate::metal::memory::wrap(at as usize, 1 << 16);
         let mut meta = SlotMeta::default();
         let e = make(at, &mut meta);
-        crate::metal::memory::unwrap(at as usize, 0);
-        // SAFETY: ours, no longer used.
-        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
         assert_ne!(e.gpu, 0, "the wrapped page is read now");
         assert_eq!(e.metadata, 1 << 16, "cut at the end of the wrapped page");
         assert_eq!(meta.missed_va, at + (1 << 16), "the slot waits on the page that is missing");
@@ -5238,9 +5258,8 @@ mod tests {
             println!("SKIPPED a_wrap_after_the_miss_check_still_refreshes_the_slot: no Metal bridge");
             return;
         };
-        // SAFETY: a fresh page of ours.
-        let at = unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
-        assert_ne!(at, 0);
+        let memory = TitleMemory::new(1 << 16);
+        let at = memory.at;
         let [i, generation] = super::super::inline::words(&View::Constant(at, 256), false).unwrap();
         let record = [VIEW_TAG, i, generation, 0, 0, 0, 0, 0];
         let key = (u64::from(generation) << 32) | u64::from(i);
@@ -5255,9 +5274,6 @@ mod tests {
         // SAFETY: the only slot of the heap, after both threads have finished writing.
         let gpu = unsafe { h.entries.read().gpu };
         let restored = h.keys[0].load(Ordering::Acquire);
-        crate::metal::memory::unwrap(at as usize, 0);
-        // SAFETY: the page is ours and is no longer wrapped.
-        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
         assert_eq!(invalidated, FORGOTTEN_KEY, "the writer overwrote the wake");
         assert_eq!(restored, key);
         assert_ne!(gpu, 0, "sync kept the stand-in");
@@ -5638,8 +5654,8 @@ mod tests {
             println!("SKIPPED a_placed_buffer_view_is_the_range_of_its_memory: no Metal bridge");
             return;
         }
-        // SAFETY: a fresh allocation of ours.
-        let at = unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
+        let memory = TitleMemory::new(1 << 16);
+        let at = memory.at;
         crate::metal::memory::wrap(at as usize, 1 << 16);
         // A buffer of 64 KiB; a raw SRV of 0x20 elements from element 0x10.
         let mut resource = [0u32; 14];
@@ -5656,9 +5672,6 @@ mod tests {
         let e = entry(&View::Placed(false, resource, desc), false, &mut SlotMeta::default());
         let base = crate::metal::memory::translate(at, 1).expect("wrapped").gpu;
         assert_eq!((e.gpu, e.metadata), (base + 0x40, 0x80));
-        crate::metal::memory::unwrap(at as usize, 0);
-        // SAFETY: ours, no longer used.
-        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
     }
 
     #[cfg(winmac_dxc_metal)]
