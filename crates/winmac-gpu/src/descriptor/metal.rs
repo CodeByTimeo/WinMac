@@ -6156,7 +6156,12 @@ mod tests {
         assert_ne!(plain.gpu, 0);
         words[4] = (-0.75f32).to_bits();
         let biased = sampler_entry(words);
-        assert_eq!(biased, Entry { metadata: u64::from(words[4]), ..plain });
+        if crate::metal::metal().is_some_and(|m| m.native_lod_bias()) {
+            // Metal's sampler has the bias itself: another sampler, and none for the shader to add.
+            assert!(biased.gpu != plain.gpu && biased.gpu != 0 && biased.metadata == 0, "{plain:?} {biased:?}");
+        } else {
+            assert_eq!(biased, Entry { metadata: u64::from(words[4]), ..plain });
+        }
         assert_eq!(std::thread::spawn(move || sampler_entry(words)).join().unwrap(), biased);
         assert_eq!(plain.metadata, 0);
     }
