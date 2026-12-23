@@ -2245,6 +2245,13 @@ fn forget_uses_batch(wrap_ids: &[u64], mode: ForgetMode) -> (bool, DeferredSlots
                     added.push(slot as u32);
                 }
             }
+            // A wrap may live on (one taken into a span, `drain_subsumed_wraps`): a slot made from it later in this
+            // chunk is noted in [`USES`] again, or it would keep naming the wrap once that goes.
+            for seen in &h.chunk_seen[chunk as usize] {
+                if used_ids.contains(&seen.load(Ordering::Relaxed)) {
+                    seen.store(0, Ordering::Relaxed);
+                }
+            }
         }
         if !added.is_empty() {
             total_forgotten += added.len() as u64;
@@ -5002,6 +5009,38 @@ mod tests {
         v.reserve(65537);
         recycle(&mut v);
         assert_eq!(v.capacity(), 0);
+    }
+
+    /// A wrap may live on when its slots are forgotten (one taken into a span): a slot made from it later in the same
+    /// chunk is noted again, and forgotten in its turn.
+    #[test]
+    fn a_wrap_forgotten_while_it_lives_is_noted_again() {
+        let Some(h) = MetalHeap::new(false, 64) else {
+            println!("SKIPPED a_wrap_forgotten_while_it_lives_is_noted_again: no Metal bridge");
+            return;
+        };
+        // SAFETY: a fresh allocation of ours.
+        let at = unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
+        assert_ne!(at, 0);
+        crate::metal::memory::wrap(at as usize, 1 << 16);
+        // A title buffer: naming it leaves no window over memory other tests take after (`pages::name_holding`).
+        pages::name_buffer(at, 1 << 16);
+        let [i, generation] = super::super::inline::words(&View::Constant(at, 256), false).unwrap();
+        let mut record = [0u32; 8];
+        record[..3].copy_from_slice(&[VIEW_TAG, i, generation]);
+        for round in 0..3 {
+            h.sync_indices(&mut [(5, record.as_ptr() as u64)]);
+            let wrap = h.slot_wraps[5].load(Ordering::Relaxed);
+            assert_ne!(wrap, 0, "round {round}: the slot is made from the wrap");
+            let _building = crate::metal::memory::BUILDING.write().unwrap_or_else(|e| e.into_inner());
+            let (any, _) = forget_uses_batch(&[wrap], ForgetMode::KeepLive);
+            assert!(any, "round {round}: the wrap's slot is found");
+            assert_eq!(h.slot_wraps[5].load(Ordering::Relaxed), 0);
+        }
+        crate::metal::memory::unwrap(at as usize, 0);
+        pages::buffer_released(at, 1 << 16);
+        // SAFETY: ours, no longer wrapped or used.
+        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
     }
 
     #[test]
