@@ -138,10 +138,26 @@ fn start_line(kinds: &[Kind]) -> String {
 #[cfg(test)]
 static FORCED: AtomicBool = AtomicBool::new(false);
 
-/// Turns the water's kinds on for a test, or back to the environment's.
+/// The water's kinds are on for a test while it holds this, then the environment's again. One test at a time: the
+/// first to end would turn them off for the other.
 #[cfg(test)]
-pub(crate) fn force(on: bool) {
-    FORCED.store(on, Ordering::Relaxed);
+pub(crate) struct Forced {
+    _alone: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+pub(crate) fn forced() -> Forced {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let forced = Forced { _alone: ALONE.lock().unwrap_or_else(|e| e.into_inner()) };
+    FORCED.store(true, Ordering::Relaxed);
+    forced
+}
+
+#[cfg(test)]
+impl Drop for Forced {
+    fn drop(&mut self) {
+        FORCED.store(false, Ordering::Relaxed);
+    }
 }
 
 /// The kinds copied back, read once.
