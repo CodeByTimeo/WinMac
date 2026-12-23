@@ -28,6 +28,14 @@ fn bridge(test: &str) -> Option<&'static Metal> {
     m
 }
 
+/// Held by the tests that build structures: the table of structures, the counts and the test switches of
+/// `crate::metal::rt` are the process's.
+#[cfg(winmac_dxc_metal)]
+fn structures_alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Committed memory of our own, 64 KiB aligned as title memory is.
 struct Memory {
     at: *mut u8,
@@ -2121,6 +2129,7 @@ fn metal_structures_built_from_descriptions_trace_as_a_cpu_loop_does() {
     use crate::rt::{C_IN_PLACE, C_NULL, C_UNBUILT, Described, Geometry, Job};
     let name = "metal_structures_built_from_descriptions_trace_as_a_cpu_loop_does";
     let Some(m) = bridge(name) else { return };
+    let _alone = structures_alone();
     assert!(rt::positions_for_test(64), "the positions' pool");
     let memory = Memory::new(1 << 20);
     memory::wrap(memory.at as usize, memory.len);
@@ -2709,6 +2718,7 @@ fn a_bottom_level_of_decoded_inputs_traces_as_one_of_plain_inputs_does() {
     use crate::rt::{C_DECODED, C_POSITION_VERTICES, C_POSITIONS, C_REFUSED, Job, Refusal};
     let name = "a_bottom_level_of_decoded_inputs_traces_as_one_of_plain_inputs_does";
     let Some(m) = bridge(name) else { return };
+    let _alone = structures_alone();
     let memory = Memory::new(2 << 20);
     memory::wrap(memory.at as usize, memory.len);
     let base = memory.at as u64;
@@ -2919,6 +2929,7 @@ fn a_build_whose_title_memory_is_gone_at_submission_is_built_empty() {
     use crate::rt::{Described, Geometry, Job};
     let name = "a_build_whose_title_memory_is_gone_at_submission_is_built_empty";
     let Some(m) = bridge(name) else { return };
+    let _alone = structures_alone();
     let Some((scratch, scratch_gpu)) = pages::scratch() else {
         println!("SKIPPED {name}: no scratch buffer");
         return;
@@ -3170,6 +3181,7 @@ fn a_refit_moves_the_hits_a_compacted_copy_traces_the_same_and_an_end_in_flight_
     use crate::rt::{Described, Geometry, Job};
     let name = "a_refit_moves_the_hits_a_compacted_copy_traces_the_same_and_an_end_in_flight_is_safe";
     let Some(m) = bridge(name) else { return };
+    let _alone = structures_alone();
     rt::switches_for_test(7);
     let memory = Memory::new(1 << 20);
     memory::wrap(memory.at as usize, memory.len);
@@ -3335,6 +3347,7 @@ fn a_refit_moves_the_hits_a_compacted_copy_traces_the_same_and_an_end_in_flight_
 fn a_top_level_refitted_for_its_new_entries_traces_as_one_built_for_them() {
     let name = "a_top_level_refitted_for_its_new_entries_traces_as_one_built_for_them";
     let Some(m) = bridge(name) else { return };
+    let _alone = structures_alone();
     // With the arrays in each build's own buffer, and in buffers that stay with the object (`WINMAC_METAL_RT_ORDERED`).
     for bits in [16, 16 | 32] {
         refits_against_builds(m, bits);
@@ -3475,6 +3488,7 @@ fn a_replacements_query_traces_the_top_level_its_structure_view_names() {
     use winmac_shader::emit::root::{Visibility, with_root_signature};
     let name = "a_replacements_query_traces_the_top_level_its_structure_view_names";
     let Some(m) = bridge(name) else { return };
+    let _alone = structures_alone();
     assert!(rt::positions_for_test(64), "the positions' pool");
     let translation = translation_for_replacement(vec![UserData { index: 4, slot: 0, root: RootType::Table, dword: 0 }]);
     let host = crate::shader_replace::replaced_with_views_for_test(&translation, REPLACE_RT, Some(5), "0 0 8 positions\n").expect("the loader takes it");
