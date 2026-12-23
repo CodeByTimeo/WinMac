@@ -5681,6 +5681,9 @@ mod tests {
     /// count on it; through Metal, where the entry's length is all that
     /// bounds a raw view, such accesses must not fault the GPU either:
     /// bounds-test.hlsl, reading and writing 16 MiB past 256-byte views.
+    ///
+    /// Raw accesses are bounded by the converter's checks, which Apple 10 leaves out unless `WINMAC_METAL_BOUNDS=1`:
+    /// they then go to what lies there. Here that is the buffers' own; it was whatever another test had there.
     #[cfg(winmac_dxc_metal)]
     #[test]
     fn accesses_past_a_views_end_read_zero_and_do_not_fault() {
@@ -5704,50 +5707,50 @@ mod tests {
             }
             Err(e) => panic!("pipeline: {e}"),
         };
-        // SAFETY: fresh allocations of ours.
-        let alloc = || unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
-        let (data, out, heap) = (alloc(), alloc(), alloc());
-        for at in [data, out] {
-            crate::metal::memory::wrap(at as usize, 1 << 16);
-            // As title buffers (see the typed test).
-            pages::name_buffer(at, 1 << 16);
+        let past = 16usize << 20;
+        let [data, out] = std::array::from_fn(|_| TitleMemory::new(past + (1 << 16)));
+        for memory in [&data, &out] {
+            crate::metal::memory::wrap(memory.at as usize, memory.len);
+            let gpu = |at| crate::metal::memory::translate(at, 64).expect("wrapped").gpu;
+            assert_eq!(gpu(memory.at + past as u64), gpu(memory.at) + past as u64, "one buffer");
         }
-        // SAFETY: inside `data`.
-        unsafe { std::slice::from_raw_parts_mut(data as *mut u32, 1 << 14) }.fill(0x1234_5678);
+        // SAFETY: `data`.
+        unsafe { std::slice::from_raw_parts_mut(data.at as *mut u32, data.len / 4) }.fill(0x1234_5678);
+        // SAFETY: a fresh allocation of ours.
+        let heap = unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
         // An R32_UINT typed SRV of 64 elements.
         let mut typed = [0u32; 10];
         (typed[0], typed[1], typed[6]) = (42, 1, 64);
         let entries = [
             Entry::default(),
-            buffer(data, 256, &mut SlotMeta::default()),
-            buffer_view(data, 256, Some(&typed), false, &mut SlotMeta::default()),
-            buffer(out, 256, &mut SlotMeta::default()),
+            buffer(data.at, 256, &mut SlotMeta::default()),
+            buffer_view(data.at, 256, Some(&typed), false, &mut SlotMeta::default()),
+            buffer(out.at, 256, &mut SlotMeta::default()),
         ];
         assert!(entries[2].view != 0, "a texture buffer: {entries:?}");
         // SAFETY: the heap's first four entries.
         unsafe { std::ptr::copy_nonoverlapping(entries.as_ptr(), heap as *mut Entry, 4) };
         let heap_wrap = m.wrap(heap as *const u8, 1 << 16).expect("wrap the heap");
-        let past = 16u32 << 20;
-        let arguments: Vec<u8> = [1u32, 2, 3, past].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let arguments: Vec<u8> = [1u32, 2, 3, past as u32].iter().flat_map(|v| v.to_le_bytes()).collect();
         let mut s = crate::metal::Stream::default();
         s.dispatch(pipeline.handle, pipeline.threads, (heap_wrap.handle, 0), &arguments, [1, 1, 1]);
         let serial = m.submit(&mut s).expect("submit");
         assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial, "the GPU did not finish");
         let errors = m.errors();
-        // SAFETY: the output's first words; the GPU is done.
-        let got = unsafe { std::slice::from_raw_parts(out as *const u32, 32) }.to_vec();
-        for at in [data, out] {
-            pages::buffer_released(at, 1 << 16);
-            crate::metal::memory::unwrap(at as usize, 0);
-        }
+        // SAFETY: inside `out`; the GPU is done.
+        let [got, wrote] = [0, past].map(|at| unsafe { std::slice::from_raw_parts((out.at as usize + at) as *const u32, 32) }.to_vec());
         m.release(heap_wrap.handle);
         m.release(pipeline.handle);
-        for at in [data, out, heap] {
-            // SAFETY: ours, no longer used.
-            unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
-        }
+        // SAFETY: ours, no longer used.
+        unsafe { VirtualFree(heap as *mut _, 0, MEM_RELEASE) };
         assert_eq!(errors, 0, "an access past a view's end faulted the GPU");
-        assert!(got.iter().all(|&w| w == 0), "reads past the end give 0: {got:x?}");
+        let (raw, typed): (Vec<u32>, Vec<u32>) = got.as_chunks::<2>().0.iter().map(|&[raw, typed]| (raw, typed)).unzip();
+        assert_eq!(typed, [0; 16], "typed reads past the end give 0");
+        let bounded = raw == [0; 16] && wrote[..16] == [0; 16];
+        let unbounded = raw == [0x1234_5678; 16] && wrote[..16] == [0xdead_beef; 16];
+        // (The layer is told no GPU family: Apple 10 has the samplers' bias in them by default as well.)
+        let may = std::env::var("WINMAC_METAL_BOUNDS").map_or(m.native_lod_bias(), |v| v == "0");
+        assert!(bounded || may && unbounded, "raw accesses past the end read {raw:x?} and wrote {wrote:x?}");
     }
 
     #[test]
