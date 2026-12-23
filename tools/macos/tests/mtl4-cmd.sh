@@ -306,6 +306,8 @@ static int detach_on(void) { return 0; }
 static void make_resident(id<MTLAllocation> a) { (void)a; }
 static void unresident(id<MTLAllocation> a) { (void)a; }
 static void say_memory(const char *w) { (void)w; }
+static int drain_woken;
+static void drain_shared_wake_all(void) { drain_woken = 1; }
 static id<MTLCommandQueue> queue;
 static id<MTLFence> fence;
 OBJC
@@ -315,6 +317,9 @@ cat <<'OBJC'
 int main(void) {
     @autoreleasepool {
         if (@available(macOS 26.0, *)) {
+            // Queue recovery must also release a waiter on the shared drain event.
+            mtl4_wake_all_waiters();
+            assert(drain_woken);
             NSError *revoked = [NSError errorWithDomain:@"MTL4CommandQueueErrorDomain"
                                                    code:(NSInteger)MTL4CommandQueueErrorAccessRevoked
                                                userInfo:@{NSLocalizedDescriptionKey: @"revoked"}];
