@@ -6641,7 +6641,7 @@ static NTSTATUS submit(void *p)
                 break;
             }
             case K_SPATIAL_UPSCALE: {
-                if (len != 11) { ok = 0; break; }
+                if (len != 7) { ok = 0; break; }
                 id<MTLTexture> src_tex = OBJ(o[0]);
                 id<MTLTexture> dst_tex = OBJ(o[1]);
                 if (!src_tex || !dst_tex) { ok = 0; break; }
