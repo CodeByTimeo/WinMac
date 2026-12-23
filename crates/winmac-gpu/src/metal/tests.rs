@@ -2316,7 +2316,8 @@ fn metal_structures_built_from_descriptions_trace_as_a_cpu_loop_does() {
             kept.extend(rt::record_jobs(m, &mut s, tops(), false));
             kept
         });
-        assert_eq!(kept.len(), 4, "a call's transforms, two bottom levels and a top level");
+        let decoded = usize::from(rt::decodes(&bottoms()));
+        assert_eq!(kept.len(), 4 + decoded, "a call's transforms, its decoded inputs if any, two bottom levels and a top level");
         let built = rt::structure(top).expect("the top level is in the table");
         assert!(built.top && built.header().is_some_and(|gpu| gpu != 0));
         assert_eq!(built.members, placed.len() as u64);
@@ -2886,7 +2887,9 @@ fn a_bottom_level_of_decoded_inputs_traces_as_one_of_plain_inputs_does() {
         kept.extend(rt::record_jobs(m, &mut s, vec![top(top_copy, copy)], false));
         kept
     });
-    assert_eq!(kept.len(), 2, "no decoded buffer for plain inputs");
+    // Plain inputs have one too where the GPU bounds their indices or positions (both on by default).
+    let bounded = usize::from(rt::decodes(&[bottom(copy, 3)]));
+    assert_eq!(kept.len(), 2 + bounded, "no decoded buffer for plain inputs");
     let gpu_plain = trace(&mut s, top_copy);
     println!(
         "{name}: the GPU's rays hit {} times through the decoded inputs (IDs' sum {:#x}), {} through the plain ones, the CPU's {hits} ({ids:#x})",
