@@ -306,6 +306,7 @@ static int detach_on(void) { return 0; }
 static void make_resident(id<MTLAllocation> a) { (void)a; }
 static void unresident(id<MTLAllocation> a) { (void)a; }
 static void say_memory(const char *w) { (void)w; }
+static void drain_shared_wake_all(void) {}
 static id<MTLCommandQueue> queue;
 static id<MTLFence> fence;
 OBJC
