@@ -62,6 +62,10 @@ struct CatalogueTests {
 
     /// What F10 saves in the game beats the launcher by the engine's rules, is named, and can be taken back.
     static func choicesInTheGame(_ c: Catalogue) throws {
+        // On macOS 15 there is no frame generation, so a choice about it wins over nothing: the rules are tested as on macOS 26.
+        let macOS26 = Settings.frameGeneration
+        defer { Settings.frameGeneration = macOS26 }
+        Settings.frameGeneration = true
         // The names and values are those of the engine's own table.
         let table = try String(contentsOfFile: "crates/winmac-hle/src/settings/options.rs", encoding: .utf8)
         func pairs(_ text: Substring) -> [String] {
