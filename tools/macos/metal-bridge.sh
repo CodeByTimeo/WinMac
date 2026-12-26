@@ -4908,6 +4908,14 @@ static void mfx_prepare(struct mfx_temporal_key key, int remembered)
 
 static void mfx_prewarm(void)
 {
+#ifdef WINMAC_HAVE_FSR4
+    // WINMAC_FSR4_PREPARE (on unless 0): FSR 4 for the kind of frame the last run left in fsr4-frame.key.
+    if (fsr4_requested() && archive_root) {
+        id<MTLDevice> on = device;
+        NSString *kind = [archive_root stringByAppendingPathComponent:@"fsr4-frame.key"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ winmac_fsr4_prepare(on, kind); });
+    }
+#endif
     struct mfx_temporal_key key;
     const char *mode = getenv("WINMAC_FIDELITYFX_METALFX");
     const char *hint = getenv("WINMAC_METALFX_PREWARM");
