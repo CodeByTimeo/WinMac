@@ -1283,6 +1283,17 @@ static void fg_motion_result(BOOL fast)
         if (left) atomic_compare_exchange_strong(&fg_motion_hold, &left, left - 1);
     }
 }
+// Whether to look how fast the picture moves after an upscale. Not while the generated frames come from the settle step
+// (WINMAC_METALFX_FG_SETTLE=1, the Metal 4 presenter sets this): it takes fast motion too, so nobody reads the answer.
+// Should another way take over, it starts as at the first frame.
+static _Atomic int fg_motion_unread;
+static BOOL fg_motion_wanted(void)
+{
+    if (!fg_project_enabled || fg_project_failed || !fg_risk_pso) return NO;
+    if (!atomic_load(&fg_motion_unread)) return YES;
+    fg_motion_result(YES);
+    return NO;
+}
 #include "fg-split-repeat.h"
 static void fg_drop_projection(void)
 {
@@ -2603,6 +2614,7 @@ static NTSTATUS present(void *p)
                                     [fg_blit endEncoding];
                                 }
                                 BOOL reset_fg = fg_need_reset || fg_snap_reset;
+                                atomic_store(&fg_motion_unread, 0);
                                 BOOL risky = project && (reset_fg || atomic_load(&fg_motion_hold));
                                 if (project) {
                                     static int last_risk = -1;

@@ -36,7 +36,9 @@ static int mtl4_alias_on(void)
 // Work whose writes no encoder since has made visible at other addresses: compute, blit or build work that ended an
 // encoder; and render passes with programs that write buffers (the title's light and fog grids), once for the compute
 // encoder and once for the render pass that comes next.
-static int mtl4_alias_due = 0, mtl4_alias_due_render = 0, mtl4_alias_due_pass = 0;
+// A queue barrier covers only the encoder that sends it and those of its stages, so writes of compute are owed to the
+// next compute encoder (`mtl4_alias_due`) and to the next pass (`mtl4_alias_due_cpass`) apart, as those of a pass are.
+static int mtl4_alias_due = 0, mtl4_alias_due_cpass = 0, mtl4_alias_due_render = 0, mtl4_alias_due_pass = 0;
 
 static void mtl4_dispatch_clamp_batch(
     id<MTL4ComputeCommandEncoder> ce4, id<MTL4ArgumentTable> at_c,
@@ -432,6 +434,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         int ce4_vis_disp = 0, ce4_vis_blit = 0, ce4_vis_accel = 0;
         int blit_untracked = 0;
         int compute_dirty = 0, render_dirty = 0, rect_expanded_next = 0;
+        u64 direct_run_end = 0; // the packet after the run of dispatches whose first indirect one sent its barrier
         int compute_wrote_since_enc = 0, ind_c_saw_barrier = 0;
         int render_bar_pending = 0, pass_waited_all_render = 0;
         u64 r_draws = 0;
@@ -522,7 +525,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         [ce4 updateFence:mtl4_fence afterEncoderStages:M4_CE_ALL3]; \
         [ce4 endEncoding]; \
         ce4 = nil; \
-        mtl4_alias_due = 1; \
+        mtl4_alias_due = mtl4_alias_due_cpass = 1; \
         mtl4_rfence_armed = 0; \
         mtl4_last_was_render = 0; \
         if (gt4_heap && gt_cur) { \
@@ -553,7 +556,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         if (mtl4_need_queue_bar || atomic_exchange(&mtl4_post_fault_bar, 0)) { \
             [ce4 barrierAfterQueueStages:MTLStageAll beforeStages:M4_CE_ALL3 \
                        visibilityOptions:MTL4VisibilityOptionDevice | MTL4VisibilityOptionResourceAlias]; \
-            mtl4_need_queue_bar = 0; mtl4_alias_due = 0; mtl4_alias_due_render = 0; \
+            mtl4_need_queue_bar = 0; mtl4_alias_due = 0; mtl4_alias_due_render = 0; mtl4_alias_due_cpass = 1; \
         } \
         if (alias_vis && (mtl4_alias_due || mtl4_alias_due_render)) { \
             [ce4 barrierAfterQueueStages:M4_CE_ALL3 | (mtl4_alias_due_render ? M4_ALL_RENDER : 0) beforeStages:M4_CE_ALL3 \
@@ -1119,6 +1122,23 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                                 if (reason == IND_SWITCH) atomic_fetch_add(&ind_switch_splits, 1);
                             }
                         }
+                        // The clamp's encoder change ordered a run of indirect dispatches after everything before it, also
+                        // where the title recorded no barrier. Without a clamp a barrier does, once a run: the same runs.
+                        if (at >= direct_run_end) {
+                            u64 si = at;
+                            while (si < a->words) {
+                                u64 sh = w[si], sl = (sh >> 16) & 0xffff, skind = sh & 0xffff;
+                                if (sl == 0 || !(skind == K_DISPATCH || (skind == K_INDIRECT && sl == 17 && w[si + 1] == 2))) break;
+                                si += sl;
+                            }
+                            direct_run_end = si;
+                            if (compute_dirty) {
+                                [ce4 barrierAfterEncoderStages:MTLStageDispatch
+                                           beforeEncoderStages:MTLStageDispatch
+                                             visibilityOptions:MTL4VisibilityOptionDevice | alias_vis];
+                                compute_dirty = 0;
+                            }
+                        }
                         off = 0;
                     } else if (clamped_at && clamped_at[k]) {
                         off = clamped_at[k];
@@ -1208,7 +1228,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                     if (compute_dirty && (serial_compute == 1 || (serial_compute == 2 && cur_cpipe && cur_cpipe != o[8]))) {
                         [ce4 barrierAfterEncoderStages:MTLStageDispatch
                                    beforeEncoderStages:MTLStageDispatch
-                                     visibilityOptions:MTL4VisibilityOptionDevice];
+                                     visibilityOptions:MTL4VisibilityOptionDevice | alias_vis];
                         if (profile_cpu && serial_compute == 2) atomic_fetch_add(&bar_auto, 1);
                         compute_dirty = 0;
                     }
@@ -1424,7 +1444,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                                         threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
                                     ce4_stages_dirty |= MTLStageDispatch;
                                     compute_dirty = 1;
-                                    if (fg_project_enabled && !fg_project_failed && fg_risk_pso) {
+                                    if (fg_motion_wanted()) {
                                         [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
                                                      visibilityOptions:MTL4VisibilityOptionDevice];
                                         id<MTLBuffer> rbuf = [device newBufferWithLength:sizeof(uint32_t)
@@ -1690,12 +1710,13 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                     [r4 barrierAfterQueueStages:MTLStageAll beforeStages:M4_ALL_RENDER
                               visibilityOptions:MTL4VisibilityOptionDevice | MTL4VisibilityOptionResourceAlias];
                     mtl4_need_queue_bar = 0;
-                    mtl4_alias_due = 0; mtl4_alias_due_pass = 0;
+                    mtl4_alias_due = 1; // what this barrier made visible to the pass, a later compute encoder still needs
+                    mtl4_alias_due_cpass = 0; mtl4_alias_due_pass = 0;
                 }
-                if (alias_vis && (mtl4_alias_due || mtl4_alias_due_pass)) {
+                if (alias_vis && (mtl4_alias_due_cpass || mtl4_alias_due_pass)) {
                     [r4 barrierAfterQueueStages:M4_CE_ALL3 | (mtl4_alias_due_pass ? M4_ALL_RENDER : 0) beforeStages:M4_ALL_RENDER
                               visibilityOptions:MTL4VisibilityOptionDevice | alias_vis];
-                    mtl4_alias_due = 0; mtl4_alias_due_pass = 0;
+                    mtl4_alias_due_cpass = 0; mtl4_alias_due_pass = 0;
                 }
                 [r4 setArgumentTable:at_r0 atStages:MTLRenderStageVertex];
                 [r4 setArgumentTable:at_r1 atStages:MTLRenderStageFragment];
@@ -3258,7 +3279,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                                         threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
                                     ce4_stages_dirty |= MTLStageDispatch;
                                     compute_dirty = 1;
-                                    if (fg_project_enabled && !fg_project_failed && fg_risk_pso) {
+                                    if (fg_motion_wanted()) {
                                         [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
                                                      visibilityOptions:MTL4VisibilityOptionDevice];
                                         id<MTLBuffer> rbuf = [device newBufferWithLength:sizeof(uint32_t)
