@@ -547,6 +547,13 @@ mod persist_tests {
     }
 
     #[test]
+    fn a_title_that_never_takes_the_sliders_is_asked_a_few_times_only() {
+        let asked = AtomicU32::new(0);
+        assert_eq!((0..100_000).filter(|_| ask_again(&asked)).count(), HDR_ASKS as usize);
+        assert_eq!(asked.load(Ordering::Relaxed), HDR_ASKS + 1);
+    }
+
+    #[test]
     fn hdr_sliders_go_where_the_title_keeps_them() {
         // The order written is the order asked for, each at its own place.
         assert_eq!(HDR_SLIDERS_AT, [0x484, 0x488, 0x474]);
@@ -893,6 +900,21 @@ impl HdrTaking {
     }
 }
 
+/// Applies asked for so that the title takes the sliders. One is enough; a title that does not take them is left alone after
+/// a few, as each apply sets its graphics up again.
+static HDR_ASKED: AtomicU32 = AtomicU32::new(0);
+
+fn ask_again(asked: &AtomicU32) -> bool {
+    let n = asked.fetch_add(1, Ordering::AcqRel);
+    if n == HDR_ASKS {
+        tracing::warn!("HDR sliders: the title does not take them over; its picture may be darker than its menu says");
+    }
+    // Held just past the limit, so that it never comes round again.
+    asked.fetch_min(HDR_ASKS + 1, Ordering::AcqRel);
+    n < HDR_ASKS
+}
+const HDR_ASKS: u32 = 8;
+
 /// Where the title keeps what [`HdrTaking`] looks at.
 static HDR_PLACES: std::sync::OnceLock<[usize; 2]> = std::sync::OnceLock::new();
 /// The title has taken the sliders asked for.
@@ -1012,7 +1034,7 @@ pub unsafe fn asking(manager: usize) {
         // SAFETY: a word of the title's data (`hook_hdr_sliders`).
         winmac_gpu::hdr::title_white(unsafe { (*(paper_white as *const std::sync::atomic::AtomicI32)).load(Ordering::Relaxed) });
     }
-    let sliders = !HDR_TAKEN.load(Ordering::Acquire) && HdrTaking::new().is_some_and(|s| s.heard());
+    let sliders = !HDR_TAKEN.load(Ordering::Acquire) && HdrTaking::new().is_some_and(|s| s.heard()) && ask_again(&HDR_ASKED);
     if manager == 0 || !(TITLE_DIRTY.swap(false, Ordering::AcqRel) | sliders) {
         return;
     }
