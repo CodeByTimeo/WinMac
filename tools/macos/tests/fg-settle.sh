@@ -30,9 +30,50 @@ static id<MTLBuffer> around(id<MTLDevice> d, id<MTLLibrary> lib, id<MTLBuffer> m
     id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
     [ce setComputePipelineState:run];
     [ce setBuffer:mid offset:0 atIndex:0]; [ce setBytes:numbers length:48 atIndex:1]; [ce setBuffer:out offset:0 atIndex:3];
-    [ce dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [ce dispatchThreadgroups:MTLSizeMake((w + 15) / 16, (h + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
     [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
     return out;
+}
+// The cheaper divisions give what the exact ones do: every float for 1 / x and for some steps, many pairs, every place in a picture.
+static int divisions(id<MTLDevice> d)
+{
+    NSString *code = [projection() stringByAppendingString:
+        @"#define SAME(k, a, b) if (as_type<uint>(a) != as_type<uint>(b)) atomic_fetch_add_explicit(bad + k, 1, memory_order_relaxed);\n"
+        @"inline uint mix32(uint h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; return h ^ h >> 16; }\n"
+        @"inline float some(uint h) { return as_type<float>((h & 0x807fffffu) | (110u + (h >> 23 & 255u) % 34u) << 23); }\n"
+        @"kernel void everyFloat(device atomic_uint *bad [[buffer(0)]], constant uint &part [[buffer(1)]], uint2 p [[thread_position_in_grid]])\n"
+        @"{\n"
+        @"    uint n = part << 28 | p.y << 14 | p.x; float x = as_type<float>(n), a = some(mix32(n)), b = some(mix32(n ^ 0x9e3779b9u));\n"
+        @"    if (isnan(x)) return;\n"
+        @"    SAME(0, smoothstep(0.05f, 0.14f, x), sstepf(0.05f, 0.14f, x)) SAME(0, smoothstep(24.0f, 80.0f, x), sstepf(24.0f, 80.0f, x)) SAME(0, smoothstep(.003f, .018f, x), sstepf(.003f, .018f, x))\n"
+        @"    SAME(1, a / b, divided(a, b)) SAME(1, a / b, quot(a, b, 1.0f / b))\n"
+        @"    if (abs(x) > 1e-18f && abs(x) < 1e18f) SAME(2, 1.0f / x, recip(x))\n"
+        @"}\n"
+        @"kernel void everyPlace(device atomic_uint *bad [[buffer(0)]], uint2 p [[thread_position_in_grid]])\n"
+        @"{\n"
+        @"    MotionParams a = {}; a.w = p.y + 400u;\n"
+        @"    uint y = uint(quot(float(p.x) + 0.5f, float(a.w), 1.0f / float(a.w)));\n"
+        @"    if (y != p.x / a.w) atomic_fetch_add_explicit(bad + 3, 1, memory_order_relaxed);\n"
+        @"}\n"];
+    MTLCompileOptions *o = [MTLCompileOptions new];
+    o.mathMode = MTLMathModeSafe; // as the bridge has it
+    NSError *e = nil;
+    id<MTLLibrary> lib = [d newLibraryWithSource:code options:o error:&e];
+    if (!lib) { fprintf(stderr, "divisions: %s\n", e.localizedDescription.UTF8String); return 1; }
+    id<MTLBuffer> bad = [d newBufferWithLength:16 options:0];
+    id<MTLCommandQueue> q = [d newCommandQueue];
+    for (uint32_t part = 0; part < 17; part++) {
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+        [ce setComputePipelineState:[d newComputePipelineStateWithFunction:[lib newFunctionWithName:part < 16 ? @"everyFloat" : @"everyPlace"] error:&e]];
+        [ce setBuffer:bad offset:0 atIndex:0]; [ce setBytes:&part length:4 atIndex:1];
+        [ce dispatchThreads:part < 16 ? MTLSizeMake(16384, 16384, 1) : MTLSizeMake(1 << 22, 3441, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+        [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        if (cb.error) { fprintf(stderr, "divisions: %s\n", cb.error.localizedDescription.UTF8String); return 1; }
+    }
+    const uint32_t *n = bad.contents;
+    printf("cheaper divisions that are not exact: %u steps, %u quotients, %u of 1 / x, %u places\n", n[0], n[1], n[2], n[3]);
+    return n[0] || n[1] || n[2] || n[3];
 }
 // A car that stays still in both pictures above a fast road, and the road's motion landing on its lower part, as that of
 // something that passes close by the camera does: the car must still be there between them.
@@ -267,6 +308,7 @@ int main(void)
         if (still_car(d, lib)) return 1;
         if (@available(macOS 26.0, *)) {
             if (![d supportsFamily:(MTLGPUFamily)1010]) return 0;
+            if (divisions(d)) return 1;
             for (int k = 0; k < 5; ++k)
                 for (int speed = 40; speed <= 120; speed += 40) @autoreleasepool {
                     if (glass_check(k, speed, d, lib)) return 1;

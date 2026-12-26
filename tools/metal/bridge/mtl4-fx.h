@@ -643,7 +643,7 @@ static BOOL fg_project_encode_mtl4(
             [ce setComputePipelineState:fg_around_pso];
             bind();
             [at_c setAddress:fg_flow_around.gpuAddress atIndex:3];
-            [ce dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:shape];
+            [ce dispatchThreadgroups:MTLSizeMake((w + 15) / 16, (h + 7) / 8, 1) threadsPerThreadgroup:shape];
         };
         void (^const beside[FG_BESIDE])(void) = { camera, land, around };
         const float to[2] = { sx, sy };
@@ -675,7 +675,8 @@ static BOOL fg_project_encode_mtl4(
     [ce setComputePipelineState:settle ? fg_settle_pso : fg_synthesize_pso];
     [at_c setTexture:ui.gpuResourceID atIndex:4];
     [at_c setTexture:dst.gpuResourceID atIndex:5];
-    [ce dispatchThreads:MTLSizeMake(outW, outH, 1) threadsPerThreadgroup:shape];
+    // (upright groups for the settle step: 8 x 4 pixels that run together go the same way more often than 16 x 2)
+    [ce dispatchThreads:MTLSizeMake(outW, outH, 1) threadsPerThreadgroup:settle ? MTLSizeMake(8, 16, 1) : shape];
     [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageBlit
                 visibilityOptions:MTL4VisibilityOptionDevice];
     fg_project_no_depth = settle && fg_settle_mode() == 1;

@@ -179,6 +179,12 @@ static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTabl
         [ce setThreadgroupMemoryLength:(NSUInteger)(side * side * 2 + 15) & ~(NSUInteger)15 atIndex:1];
         [ce setThreadgroupMemoryLength:16 atIndex:2];
         [ce dispatchThreadgroups:FLOW_SIZE(fg_flow_vec[1][k]) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        if (k == 1) { // few threads that take long: beside one of the two long searches
+            [ce setComputePipelineState:fg_flow_differ];
+            [at setAddress:fg_flow_bins.gpuAddress atIndex:0];
+            [at setAddress:fg_flow_scene.gpuAddress atIndex:1];
+            [ce dispatchThreads:MTLSizeMake(27, 1, 1) threadsPerThreadgroup:one];
+        }
         if (!which) {
             beside[1]();
             [ce setComputePipelineState:fg_flow_histo];
@@ -194,10 +200,6 @@ static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTabl
         [ce dispatchThreads:FLOW_SIZE(fg_flow_vec[0][k]) threadsPerThreadgroup:eight];
         if (!which) {
             beside[2]();
-            [ce setComputePipelineState:fg_flow_differ];
-            [at setAddress:fg_flow_bins.gpuAddress atIndex:0];
-            [at setAddress:fg_flow_scene.gpuAddress atIndex:1];
-            [ce dispatchThreads:MTLSizeMake(27, 1, 1) threadsPerThreadgroup:one];
         }
         FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
         if (!k) break;
@@ -207,13 +209,11 @@ static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTabl
         [at setTexture:fg_flow_level[0][k - 1].gpuResourceID atIndex:2];
         [at setTexture:fg_flow_level[1][k - 1].gpuResourceID atIndex:3];
         [ce dispatchThreads:FLOW_SIZE(fg_flow_vec[0][k - 1]) threadsPerThreadgroup:eight];
-        if (!which) {
-            [ce setComputePipelineState:fg_flow_verdict];
-            [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
-            [ce dispatchThreads:one threadsPerThreadgroup:one];
-        }
         FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
     }
+    [ce setComputePipelineState:fg_flow_verdict];
+    [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
+    [ce dispatchThreads:one threadsPerThreadgroup:one];
     [ce setComputePipelineState:fg_flow_half];
     [at setTexture:fg_flow_vec[0][0].gpuResourceID atIndex:0];
     [at setTexture:fg_flow_pic[0].gpuResourceID atIndex:1];
