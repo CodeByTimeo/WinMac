@@ -469,6 +469,7 @@ impl Default for Recording {
             current: Segment::default(),
             arg_fixes: ArgFixes::default(),
             pipeline: 0,
+            wind_row: Default::default(),
             roots: [Vec::new(), Vec::new()],
             heaps: [0; 2],
             heap_spans: [None; 2],
