@@ -95,6 +95,8 @@ impl Menu {
 const ALL_PAGES: usize = PAGES.len();
 const KEYS_PAGE: usize = 3;
 
+const HDR_HEADING: &str = "Too dark? Raise HDR brightness, then HDR dark areas.";
+
 /// The line every page shows under its own: the title's own menus would undo or fight what WinMac sets.
 const DONT_TOUCH: &str = "Please do not touch any graphics or control settings in the game's menus.";
 
@@ -591,7 +593,7 @@ fn show(s: &State) {
     rows.push(row(Band::Title, title));
     let (about_page, tone) = match PAGES[page] {
         Some(Page::Picture) => ("The native Metal backend's picture; changes take effect at once.", Tone::Dim),
-        Some(Page::Hdr) => ("HDR for screens that have it. Too dark? Raise the first two below HDR.", Tone::Dim),
+        Some(Page::Hdr) => (HDR_HEADING, Tone::Dim),
         Some(Page::Controls) => ("The mouse; changes take effect at once.", Tone::Dim),
         Some(Page::DualSense) => dualsense_heading(
             s.menu.usb,
@@ -944,6 +946,7 @@ mod page_tests {
         assert_eq!(when_of(shown[0]), When::NextLaunch);
         let rows: Vec<_> = SETTINGS.iter().filter(|def| hdr(def)).collect();
         assert_eq!(rows.len(), 11);
+        assert!(1 + HDR_HEADING.len() < (WHEN_AT + 6) as usize, "the count stands right of the heading");
         for def in rows {
             assert!(wrap(def.about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS, "{}", def.about);
             for (index, c) in def.choices.iter().enumerate() {

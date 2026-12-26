@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 //! Ground fog that does not jump for a frame when the rain's height range changes (`WINMAC_RAIN_RANGE_FIX`, on
 //! unless `0`).
 //!

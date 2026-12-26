@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 //! What the fixes of the title's own races share: how their switches are read, and the comparison of every place a
 //! fix touches or relies on before its first write.
 

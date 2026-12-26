@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 //! The title's instance table is never emptied under a job that reads it, and a lookup in it always ends
 //! (`WINMAC_HANDLE_FIX=1`).
 //!

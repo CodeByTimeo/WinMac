@@ -477,3 +477,12 @@ One fix per commit, and new behaviour behind a `WINMAC_*` switch. See [DEVELOPIN
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+**Using WinMac's code in your project?** You are welcome to, under the same licence and with credit. The credit is a condition of the licence ([NOTICE](NOTICE), GPL section 7 b), for forks, single functions and ported code alike. Put these two lines in your NOTICE or README:
+
+```text
+Contains code from WinMac by sahib453 and the WinMac contributors
+https://github.com/sahib453/WinMac
+```
+
+Porting more than once? Please name the commit each time, too: `Ported from sahib453/WinMac, commit <id>`. If WinMac only gave you an idea, a mention is not required, but appreciated.

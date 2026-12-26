@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 //! The title's range allocator, made safe for two workers at once (`WINMAC_RANGE_FIX`, on unless `0`).
 //!
 //! One function of the title makes sure that a slot has room. It reads the slot's sizes first and takes the

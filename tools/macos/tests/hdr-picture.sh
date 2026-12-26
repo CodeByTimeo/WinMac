@@ -408,6 +408,8 @@ OBJC
 int main(void) { @autoreleasepool {
     device = MTLCreateSystemDefaultDevice();
     if (!hdr_picture_ready()) return 1;
+    NSError *e = nil; // and with the conversion of SDR pictures
+    if (!hdr_library(PRESENT_SOURCE, 1, &e)) { fprintf(stderr, "%s\n", e.localizedDescription.UTF8String); return 1; }
     puts("hdr picture: Metal takes the shaders");
 } }
 OBJC

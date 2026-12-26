@@ -188,7 +188,13 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerationClean => live::ask(Live::FrameGenerationClean, number),
         Target::PresentFilter => live::ask(Live::PresentFilter, number),
         Target::FrameCounter => live::ask(Live::FrameCounter, number),
-        Target::Hdr(tune) => winmac_gpu::hdr::ask(tune, value),
+        Target::Hdr(tune) => {
+            winmac_gpu::hdr::ask(tune, value);
+            if tune == winmac_gpu::hdr::Tune::Output {
+                // The title picks HDR or SDR when it applies its settings.
+                TITLE_DIRTY.store(true, Ordering::Release);
+            }
+        }
         Target::FrameRate => {
             let fps = number.or_else(frame_rate_env).filter(|f| (10..=240).contains(f));
             FRAME_RATE.store(fps.unwrap_or(0), Ordering::Release);
@@ -312,7 +318,7 @@ fn ours_status(target: Target) -> String {
             use winmac_gpu::hdr::Standing;
             match (winmac_gpu::hdr::standing(), winmac_gpu::hdr::wanted()) {
                 (Standing::Hdr, true) => "HDR is on.",
-                (Standing::Hdr, false) => "Shown without HDR now. The next start is in the game's own SDR.",
+                (Standing::Hdr, false) => "HDR is off.",
                 (Standing::NoScreen, true) => "No screen with room for HDR was found at the start.",
                 (_, true) => "From the next start, on a screen with HDR.",
                 (_, false) => "HDR is off.",
@@ -925,6 +931,29 @@ pub fn hook_hdr_sliders(listener: usize, paper_white: usize) {
     let _ = HDR_PLACES.set([listener, paper_white]);
 }
 
+/// HDR is off in the menu of a title that started with it, as of its last apply.
+static HDR_HELD_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `WINMAC_HDR=swap`: HDR off for 8 s, on for 8 s, to compare them.
+static HDR_SWAPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn swap_hdr() {
+    static START: std::sync::OnceLock<Option<std::time::Instant>> = std::sync::OnceLock::new();
+    let asked = || std::env::var("WINMAC_HDR").is_ok_and(|v| v.trim() == "swap").then(std::time::Instant::now);
+    if let Some(start) = START.get_or_init(asked) {
+        let off = start.elapsed().as_secs() / 8 % 2 == 1;
+        if HDR_SWAPPED.swap(off, Ordering::AcqRel) != off {
+            TITLE_DIRTY.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// Whether the title is to take its screen for one without HDR (the hook on its question). It changes with an apply only,
+/// which picks the output's format and colour space by it, so the picture and what it is said to be change together.
+pub fn hdr_held_off() -> bool {
+    HDR_HELD_OFF.load(Ordering::Acquire)
+}
+
 /// The title applies `settings` to `manager` with `apply`: what it is given is ours first ([`applying`]), and the HDR sliders
 /// asked for are taken over with it.
 ///
@@ -933,6 +962,11 @@ pub fn hook_hdr_sliders(listener: usize, paper_white: usize) {
 pub unsafe fn applied(manager: usize, settings: *mut u8, apply: impl FnOnce() -> u64) -> u64 {
     // SAFETY: the caller's.
     unsafe { applying(settings) };
+    let off = winmac_gpu::hdr::standing() == winmac_gpu::hdr::Standing::Hdr
+        && (!winmac_gpu::hdr::wanted() || HDR_SWAPPED.load(Ordering::Acquire));
+    if HDR_HELD_OFF.swap(off, Ordering::AcqRel) != off {
+        tracing::info!(on = !off, "HDR: the title applies its settings again with HDR turned on or off");
+    }
     let sliders = HdrTaking::new().filter(|_| manager != 0 && !settings.is_null());
     // SAFETY: the caller's.
     let takes = sliders.filter(|s| unsafe { s.differ(manager, settings) });
@@ -1033,6 +1067,7 @@ pub unsafe fn asking(manager: usize) {
     {
         // SAFETY: a word of the title's data (`hook_hdr_sliders`).
         winmac_gpu::hdr::title_white(unsafe { (*(paper_white as *const std::sync::atomic::AtomicI32)).load(Ordering::Relaxed) });
+        swap_hdr();
     }
     let sliders = !HDR_TAKEN.load(Ordering::Acquire) && HdrTaking::new().is_some_and(|s| s.heard()) && ask_again(&HDR_ASKED);
     if manager == 0 || !(TITLE_DIRTY.swap(false, Ordering::AcqRel) | sliders) {

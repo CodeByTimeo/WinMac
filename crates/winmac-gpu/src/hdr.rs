@@ -93,6 +93,15 @@ pub fn wanted() -> bool {
     }
 }
 
+/// The title itself goes from HDR10 to SDR and back while it runs ([`title_switches`]).
+static SWITCHES: AtomicBool = AtomicBool::new(false);
+
+/// Said once the title is hooked so that it draws SDR when HDR is turned off, and HDR10 when it is turned on again
+/// (`winmac_hle::settings::hdr_held_off`). Without it the bridge holds the HDR10 picture to what SDR has.
+pub fn title_switches() {
+    SWITCHES.store(true, Ordering::Release);
+}
+
 /// Where HDR10 output stands. The title takes HDR or SDR once, when its graphics start, so this is asked without deciding it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -204,6 +213,10 @@ pub fn ask(option: Tune, value: Option<f64>) {
     let mut value = value;
     if option == Tune::Output {
         OUTPUT.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Release);
+        // The title changes its picture itself, and each picture says what it is: nothing for the bridge to do.
+        if SWITCHES.load(Ordering::Acquire) && standing() == Standing::Hdr {
+            return;
+        }
         // The bridge has no default for this one while the title runs: it is told what the default is.
         value = Some(f64::from(u8::from(wanted())));
     }

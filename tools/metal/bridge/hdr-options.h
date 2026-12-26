@@ -85,7 +85,8 @@ static int hdr_asked(void)
     return menu ? menu > 1 : e && strcmp(e, "0");
 }
 
-// The menu turned HDR off in a title that started with it. The title goes on drawing HDR10, so the present pass brings its
+// The menu turned HDR off in a title that started with it, and the title could not be hooked to change to SDR itself
+// (hdr.rs, title_switches). The title goes on drawing HDR10, so the present pass brings its
 // white to SDR white and rolls off what is over it. The next start is in the title's own SDR.
 static int hdr_shown_off(void) { return atomic_load_explicit(&hdr_menu[HDR_OUTPUT], memory_order_relaxed) == 1; }
 

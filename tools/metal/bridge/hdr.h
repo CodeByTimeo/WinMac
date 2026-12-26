@@ -113,7 +113,9 @@ static NSString *const OUT_COLOUR_SOURCE = @
     "}\n"
     "#if HDR_OUT\n"
     "static float3 out_colour(float3 c) {\n"
-    "    float3 l = hdr_pow(saturate(c), 2.2);\n"
+    // As macOS reads the sRGB layer of SDR output: by gamma 2.2 the darkest parts would be far darker than there.
+    "    c = saturate(c);\n"
+    "    float3 l = select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);\n"
     "    float3 w = float3(dot(l, float3(0.6274039, 0.3292830, 0.0433131)),\n"
     "                      dot(l, float3(0.0690973, 0.9195404, 0.0113623)),\n"
     "                      dot(l, float3(0.0163914, 0.0880133, 0.8955953)));\n"

@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 // Keeps the Metal 4 path going when macOS drops one of its two command queues: the main queue (mtl4_queue) or the
 // display queue (mtl4-fx.h). Included by mtl4-cmd-state.h.
 //
