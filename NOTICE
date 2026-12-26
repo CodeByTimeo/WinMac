@@ -17,6 +17,20 @@ projects, combined and changed for Apple Silicon Macs from 2026 onward. The
 copyright of their authors in the parts that come from them is kept; this
 release carries no change to their licence.
 
+Parts taken over and changed in December 2026
+---------------------------------------------
+These come from other GPL-3.0-or-later projects. The copyright of their
+authors is kept; they are not WinMac's own work:
+- the passes that crates/winmac-shader/src/emit/bitcode/opt/relief.rs runs,
+  and their bounds (bounds.rs);
+- crates/winmac-gpu/src/wind_steps.rs, and changes in mac_switches.rs and
+  pipeline.rs beside it;
+- the FSR 4 preparation in tools/macos/fsr4/build.sh;
+- changes in crates/winmac-loader/src/masked.rs and crash.rs,
+  crates/winmac-hle/src/modules/lifecycle.rs, gameinput.rs and
+  gameinput_mac.rs, crates/winmac-shader/src/emit/bitcode.rs and
+  tools/metal/bridge/memory-writable.h.
+
 Included third-party material
 -----------------------------
 - crates/winmac-shader/src/gfx10/opcodes.rs: opcode table derived from Mesa

@@ -503,10 +503,12 @@ fn translate(
     container: &[u8],
     options: Option<winmac_shader::emit::Options>,
 ) -> (Result<Translated, String>, bool) {
-    let (host, cached) = match options.or_else(|| ray_clean_options(stage, container)) {
-        Some(options) => crate::shader_cache::host_shader_with(container, options),
-        None => crate::shader_cache::host_shader(container),
-    };
+    let mut options = options.or_else(|| ray_clean_options(stage, container)).unwrap_or_else(crate::shader_cache::runtime_options);
+    // Here and not in `shader_cache.rs`: that file's text is part of every translation's key.
+    if options.halves_local && crate::mac_switches::halves_local_for(container) {
+        options = crate::mac_switches::halves_apart(options);
+    }
+    let (host, cached) = crate::shader_cache::host_shader_with(container, options);
     (host.and_then(|host| with_resources(container, host)), cached)
 }
 
@@ -819,6 +821,10 @@ struct Pipeline {
     /// programs the ambient stand-in works after).
     #[cfg(windows)]
     ray_pass: u8,
+    /// mac: whether its program is the wind's step `WINMAC_WIND_STEPS`
+    /// counts (always false while it is off).
+    #[cfg(windows)]
+    wind_step: bool,
     /// mac: whether its program is the one `WINMAC_ALPHA_LIGHT` works
     /// after ([`alpha_light`]; always false while it is off).
     #[cfg(windows)]
@@ -958,6 +964,12 @@ pub(crate) fn builder_runs() -> bool {
 #[cfg(windows)]
 pub(crate) fn held_back(this: This) -> bool {
     !this.is_null() && pipeline(this).builder && !builder::runs()
+}
+
+/// mac: whether `this` is the wind's step (`crate::wind_steps`).
+#[cfg(windows)]
+pub(crate) fn is_wind_step(this: This) -> bool {
+    !this.is_null() && pipeline(this).wind_step
 }
 
 /// Whether a dispatch with the title pipeline is left out: it is one of
@@ -1253,6 +1265,9 @@ fn hand_out(
     };
     #[cfg(windows)]
     let alpha_light = crate::alpha_light::follows(shaders.iter().map(|s| s.hash.as_str()));
+    #[cfg(windows)]
+    let wind_step = crate::wind_steps::keep().is_some()
+        && shaders.iter().any(|s| s.hash.starts_with(crate::wind_steps::PROGRAM));
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
         packet: [0; 8],
@@ -1268,6 +1283,8 @@ fn hand_out(
         ray_pass,
         #[cfg(windows)]
         alpha_light,
+        #[cfg(windows)]
+        wind_step,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
