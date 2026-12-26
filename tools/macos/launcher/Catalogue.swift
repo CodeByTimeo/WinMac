@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 import Foundation
 
 // What the app knows about switches and chips. Both come from files in data/, which Build Launcher.command copies into
@@ -135,7 +136,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private static let pictureKeys = ["WINMAC_OUTPUT", "WINMAC_UPSCALER_MODE", "WINMAC_FIDELITYFX_METALFX", "RAYS", "WINMAC_COMPUTE_PACK",
                                   "WINMAC_BVH_BRANCH", "RAYS_PLUS", "WINMAC_METALFX_FG", "WINMAC_METALFX_FG_CLEAN", "WINMAC_CONSOLE",
-                                  "WINMAC_HDR", "WINMAC_METAL_ASPECT_16_9", "WINMAC_METAL_PRESENT_FILTER", "WINMAC_METAL_RETINA"]
+                                  "WINMAC_HDR", "WINMAC_HDR_SCENE_WHITE", "WINMAC_HDR_SHADOWS", "WINMAC_METAL_ASPECT_16_9", "WINMAC_METAL_PRESENT_FILTER", "WINMAC_METAL_RETINA"]
     private static let gameKeys = ["WINMAC_SETTINGS_MENU", "WINMAC_METAL_FPS_OVERLAY", "WINMAC_METAL_HUD_SCALE"]
     private static let speedKeys = ["WINMAC_WINE_RUNTIME", "WINMAC_SET", "WINMAC_PREWARM"]
 
@@ -194,6 +195,26 @@ extension Settings {
             return values["WINMAC_METALFX_FG"] == "0" ? "Turn on Frame generation first." : "Needs FSR 4 or MetalFX temporal as the upscaler."
         }
         return "The Xbox control layout decides this one."
+    }
+}
+
+// MARK: - HDR with frame generation
+
+/// Frame generation is on by default. Where WinMac makes the frames itself (M5 and later) they show much less tearing in HDR, as
+/// the HUD is kept out of them (WINMAC_METALFX_FG_SCENE), so a player who has not chosen about HDR is asked once.
+enum HDRAdvice {
+    static let title = "Turn on HDR?"
+    static let text = "Frame generation is on. With HDR, the frames it adds show much less tearing, and lights and the sky look brighter. "
+        + "Your screen can show HDR."
+    static let later = "You can change this at any time: in the game press F10 and open the HDR page, or use Settings → Picture here."
+
+    /// `f10`: what is saved in settings.ini. `screen`: whether a connected screen has room for HDR.
+    static func wanted(_ settings: Settings, f10: [String: String], chips: ChipTable, family: Int?, screen: Bool) -> Bool {
+        guard screen, chips.families.first(where: { $0.family == family })?.ownFrameGeneration == true,
+              settings.chosen("WINMAC_HDR") == nil, f10["hdr"] == nil else { return false }
+        // The launcher's own choice beats F10 here, as in the game.
+        let made = settings.chosen("WINMAC_METALFX_FG") ?? (["off", "0"].contains(f10["frame_generation"]?.lowercased()) ? "0" : "1")
+        return made != "0" && settings.blocked("WINMAC_METALFX_FG") == nil
     }
 }
 

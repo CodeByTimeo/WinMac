@@ -1,3 +1,4 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 //! The launcher explains every switch from `tools/macos/launcher/data/switches.json`. This keeps that file complete:
 //! a switch that a launch script or guide names must have an entry there. It runs with `cargo test -p xtask`.
 //!
