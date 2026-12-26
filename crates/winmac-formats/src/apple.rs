@@ -5,8 +5,13 @@
 //! Apple documents no such order, so it is a claim to be checked on each
 //! device before any use (`winmac_gpu::metal::direct` does, at the start):
 //! what stands here was read off textures placed over a shared buffer in a
-//! placement heap, for the element sizes of the block formats, on one device
-//! only so far: the virtual GPU of a hosted Mac under macOS 26.
+//! placement heap, for the element sizes of the block formats, first on the
+//! virtual GPU of a hosted Mac under macOS 26. On a real M5 Pro the block
+//! order is the same (checked block by block), but the device takes the
+//! levels' sum on 128 bytes itself, where the virtual GPU rounded the total
+//! to 256; so `size` below is that sum. The start-up check in winmac-gpu
+//! still compares the device's size and order against this reckoning shape
+//! by shape and leaves a class off where they differ.
 //!
 //! A level is cut into tiles of 16 KiB (64x32 blocks of 8 bytes, 32x32 of
 //! 16), kept row by row; inside a tile the blocks lie in Z order, x first,
@@ -14,7 +19,7 @@
 //! shorter than a tile is padded to a power of two. The levels follow each
 //! other from the finest on, each on 128 bytes. A texture of more than one
 //! level takes the space of its whole chain, of one level that level's; the
-//! size is rounded to 256 bytes.
+//! size is that sum, on 128 bytes itself.
 
 use crate::texture::{Dimension, Error, Layout};
 
@@ -85,7 +90,7 @@ impl Order {
             }
             at += size.next_multiple_of(LEVEL_ALIGN);
         }
-        Some(Order { element, levels: all, size: at.next_multiple_of(ALIGN) })
+        Some(Order { element, levels: all, size: at })
     }
 
     /// For each column of `level`, and for each row, what it adds to a
@@ -225,15 +230,15 @@ mod tests {
     /// all; shared and private storage alike).
     #[rustfmt::skip]
     const SIZES: &[(u32, u32, u32, u32, u64)] = &[
-        (8, 16, 16, 1, 256),
-        (8, 16, 16, 3, 768),
-        (8, 16, 16, 5, 768),
+        (8, 16, 16, 1, 128),
+        (8, 16, 16, 3, 640),
+        (8, 16, 16, 5, 640),
         (8, 32, 32, 1, 512),
-        (8, 32, 32, 4, 1280),
-        (8, 32, 32, 6, 1280),
+        (8, 32, 32, 4, 1152),
+        (8, 32, 32, 6, 1152),
         (8, 64, 64, 1, 2048),
-        (8, 64, 64, 5, 3328),
-        (8, 64, 64, 7, 3328),
+        (8, 64, 64, 5, 3200),
+        (8, 64, 64, 7, 3200),
         (8, 64, 256, 1, 8192),
         (8, 64, 256, 7, 11520),
         (8, 64, 256, 9, 11520),
@@ -241,14 +246,14 @@ mod tests {
         (8, 96, 96, 5, 11264),
         (8, 96, 96, 7, 11264),
         (8, 128, 64, 1, 4096),
-        (8, 128, 64, 6, 6144),
-        (8, 128, 64, 8, 6144),
+        (8, 128, 64, 6, 6016),
+        (8, 128, 64, 8, 6016),
         (8, 128, 128, 1, 8192),
-        (8, 128, 128, 6, 11520),
-        (8, 128, 128, 8, 11520),
+        (8, 128, 128, 6, 11392),
+        (8, 128, 128, 8, 11392),
         (8, 256, 256, 1, 32768),
-        (8, 256, 256, 7, 44288),
-        (8, 256, 256, 9, 44288),
+        (8, 256, 256, 7, 44160),
+        (8, 256, 256, 9, 44160),
         (8, 300, 200, 1, 65536),
         (8, 300, 200, 7, 87808),
         (8, 300, 200, 9, 87808),
@@ -256,23 +261,23 @@ mod tests {
         (8, 512, 128, 8, 44288),
         (8, 512, 128, 10, 44288),
         (8, 512, 512, 1, 131072),
-        (8, 512, 512, 8, 175360),
-        (8, 512, 512, 10, 175360),
+        (8, 512, 512, 8, 175232),
+        (8, 512, 512, 10, 175232),
         (8, 512, 2048, 1, 524288),
         (8, 512, 2048, 10, 699648),
         (8, 512, 2048, 12, 699648),
         (8, 1024, 512, 1, 262144),
-        (8, 1024, 512, 9, 350208),
-        (8, 1024, 512, 11, 350208),
+        (8, 1024, 512, 9, 350080),
+        (8, 1024, 512, 11, 350080),
         (8, 1024, 1024, 1, 524288),
-        (8, 1024, 1024, 9, 699648),
-        (8, 1024, 1024, 11, 699648),
+        (8, 1024, 1024, 9, 699520),
+        (8, 1024, 1024, 11, 699520),
         (8, 2048, 2048, 1, 2097152),
-        (8, 2048, 2048, 10, 2796800),
-        (8, 2048, 2048, 12, 2796800),
+        (8, 2048, 2048, 10, 2796672),
+        (8, 2048, 2048, 12, 2796672),
         (8, 4096, 4096, 1, 8388608),
-        (8, 4096, 4096, 11, 11185408),
-        (8, 4096, 4096, 13, 11185408),
+        (8, 4096, 4096, 11, 11185280),
+        (8, 4096, 4096, 13, 11185280),
         (16, 16, 16, 1, 256),
         (16, 16, 16, 3, 768),
         (16, 16, 16, 5, 768),
@@ -283,14 +288,14 @@ mod tests {
         (16, 64, 64, 5, 5888),
         (16, 64, 64, 7, 5888),
         (16, 64, 256, 1, 16384),
-        (16, 64, 256, 7, 22528),
-        (16, 64, 256, 9, 22528),
+        (16, 64, 256, 7, 22400),
+        (16, 64, 256, 9, 22400),
         (16, 96, 96, 1, 16384),
-        (16, 96, 96, 5, 22272),
-        (16, 96, 96, 7, 22272),
+        (16, 96, 96, 5, 22144),
+        (16, 96, 96, 7, 22144),
         (16, 128, 64, 1, 8192),
-        (16, 128, 64, 6, 11520),
-        (16, 128, 64, 8, 11520),
+        (16, 128, 64, 6, 11392),
+        (16, 128, 64, 8, 11392),
         (16, 128, 128, 1, 16384),
         (16, 128, 128, 6, 22272),
         (16, 128, 128, 8, 22272),
@@ -301,17 +306,17 @@ mod tests {
         (16, 300, 200, 7, 142336),
         (16, 300, 200, 9, 142336),
         (16, 512, 128, 1, 65536),
-        (16, 512, 128, 8, 88064),
-        (16, 512, 128, 10, 88064),
+        (16, 512, 128, 8, 87936),
+        (16, 512, 128, 10, 87936),
         (16, 512, 512, 1, 262144),
         (16, 512, 512, 8, 349952),
         (16, 512, 512, 10, 349952),
         (16, 512, 2048, 1, 1048576),
-        (16, 512, 2048, 10, 1398784),
-        (16, 512, 2048, 12, 1398784),
+        (16, 512, 2048, 10, 1398656),
+        (16, 512, 2048, 12, 1398656),
         (16, 1024, 512, 1, 524288),
-        (16, 1024, 512, 9, 699648),
-        (16, 1024, 512, 11, 699648),
+        (16, 1024, 512, 9, 699520),
+        (16, 1024, 512, 11, 699520),
         (16, 1024, 1024, 1, 1048576),
         (16, 1024, 1024, 9, 1398528),
         (16, 1024, 1024, 11, 1398528),

@@ -619,8 +619,8 @@ static const unsigned places_8[] = {
 static const struct texture_case { MTLPixelFormat format; unsigned width, height, levels, block, console, own; const unsigned *places; } cases[] = {
     { MTLPixelFormatBC7_RGBAUnorm, 256, 256, 9, 16, 90112, 87808, places_0 },
     { MTLPixelFormatBC1_RGBA, 512, 128, 10, 8, 49152, 44288, places_1 },
-    { MTLPixelFormatBC5_RGUnorm, 128, 512, 10, 16, 196608, 88064, places_2 },
-    { MTLPixelFormatBC7_RGBAUnorm, 1024, 512, 11, 16, 704512, 699648, places_3 },
+    { MTLPixelFormatBC5_RGUnorm, 128, 512, 10, 16, 196608, 87936, places_2 },
+    { MTLPixelFormatBC7_RGBAUnorm, 1024, 512, 11, 16, 704512, 699520, places_3 },
     { MTLPixelFormatBC1_RGBA, 1024, 1024, 1, 8, 524288, 524288, places_4 },
     { MTLPixelFormatBC1_RGBA, 96, 96, 7, 8, 12288, 11264, places_5 },
     { MTLPixelFormatBC7_RGBAUnorm, 300, 200, 9, 16, 122880, 142336, places_6 },
