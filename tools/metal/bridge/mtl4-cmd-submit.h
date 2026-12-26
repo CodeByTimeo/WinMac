@@ -189,7 +189,11 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
     @autoreleasepool {
         const u64 *w = (const u64 *)(uintptr_t)a->stream;
         pthread_mutex_lock(&submit_lock);
-        if (fg_composite_target && fg_tail_target_write_op(fg_composite_target, w, 0, a->words)) fg_composite_target = nil;
+        if (fg_composite_target) {
+            unsigned later = fg_tail_target_write_op(fg_composite_target, w, 0, a->words);
+            if (later) { fg_ui_note_late(fg_composite_target, later); fg_composite_target = nil; }
+        }
+        fg_ui_note_stream(w, a->words);
         mtl4_check_queue_health_locked();
 
         if (atomic_load(&mtl4_gpu_halted)) {
@@ -391,7 +395,6 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         [alloc reset];
         [cb4 beginCommandBufferWithAllocator:alloc];
         int cb_open = 1, mid_committed = 0;
-        if (residency && detach_on()) [cb4 useResidencySet:residency];
 
         // Size per-slot TLAB buffer (256 KiB baseline + stream bytes, min 1 MiB).
         size_t want_tlab = (size_t)(((tlab_bytes + (256ull << 10) + 262143ull) & ~262143ull));
@@ -696,7 +699,6 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
     [alloc reset]; \
     [cb4 beginCommandBufferWithAllocator:alloc]; \
     cb_open = 1; \
-    if (residency && detach_on()) [cb4 useResidencySet:residency]; \
     if (!mtl4_tlab_buf[slot] || mtl4_tlab_cap[slot] < want_tlab) { \
         if (mtl4_tlab_buf[slot]) unresident(mtl4_tlab_buf[slot]); \
         id<MTLBuffer> _tb = [device newBufferWithLength:want_tlab \
@@ -712,12 +714,26 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
     blas_cb_count = 0; \
 } while (0)
 
+        // WINMAC_MTL4_EARLY_COMMIT: after so long of encoding, the part so far is committed at the next render pass or
+        // barrier (or where no encoder is open) and the rest goes on in the next ring slot, so the GPU starts while the
+        // rest is encoded. The queue runs the parts in order, as for the other cuts within a submission.
+        const u64 ec_ns = mtl4_early_commit_ns();
+        u64 ec_began = ec_ns ? now_ns() : 0;
         // Main stream decode loop.
         while (at < a->words) {
             u64 header = w[at];
             u64 kind = header & 0xffff, len = (header >> 16) & 0xffff;
             if (!len || len > a->words - at) { ok = 0; break; }
             const u64 *o = w + at + 1;
+            if (ec_ns && (kind == K_PASS || (!r4 && (kind == K_BARRIER || !ce4)))) {
+                u64 ec_t = now_ns();
+                if (ec_t - ec_began >= ec_ns) {
+                    M4_FLUSH_MID_CB(0);
+                    if (!ok) break;
+                    ec_began = now_ns();
+                    atomic_fetch_add(&mtl4_early_parts, 1);
+                }
+            }
             if (kind != K_RT_DECODE && kind != K_RT_POSITIONS) rt_run.buffer = 0;
             if (kind != K_PASS && kind != K_END_PASS) {
                 if (adj && kind == K_BARRIER && profile_cpu) atomic_fetch_add(&bp_bar, 1);
@@ -1331,12 +1347,41 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                                     ce4_stages_dirty |= MTLStageBlit;
                                     [cb_retain addObject:cur_c];
                                     fg_composite_target = t;
+                                    fg_scene_taken = fg_scene_shown = NO; // fg_curr_color is this copy now
                                 }
                             }
                         }
                     }
                 }
                 M4_END_R4();
+                // The scene and its HUD's cover, before the one goes over the other (fg-scene.h).
+                if (fg_project_enabled && fg_scene_pass(o, w, at + len, a->words)) {
+                    id<MTLTexture> scene = OBJ(o[0]), layer = fg_scene_layer;
+                    if (!cb_retain) cb_retain = [NSMutableArray new];
+                    id<MTLTexture> cur_c = mfx_ensure_private_tex(&fg_curr_color, &fg_curr_w, &fg_curr_h, &fg_curr_fmt, &fg_curr_usage,
+                        scene.width, scene.height, fg_scene_out.format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | fg_ui_color_extra_usage, cb_retain);
+                    id<MTLTexture> cover = mfx_ensure_private_tex(&fg_scene_cover, &fg_scene_cw, &fg_scene_ch, &fg_scene_cfmt, &fg_scene_cusage,
+                        scene.width, scene.height, MTLPixelFormatR8Unorm, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, cb_retain);
+                    if (cur_c && cover) {
+                        M4_PREP_DISPATCH();
+                        if (ok) {
+                            if (compute_dirty) [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                                            visibilityOptions:MTL4VisibilityOptionDevice];
+                            [ce4 setComputePipelineState:fg_scene_pso];
+                            M4_RESET_C();
+                            [at_c setTexture:scene.gpuResourceID atIndex:0];
+                            [at_c setTexture:layer.gpuResourceID atIndex:1];
+                            [at_c setTexture:cur_c.gpuResourceID atIndex:2];
+                            [at_c setTexture:cover.gpuResourceID atIndex:3];
+                            [ce4 dispatchThreads:MTLSizeMake(scene.width, scene.height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                            ce4_stages_dirty |= MTLStageDispatch;
+                            compute_dirty = 1;
+                            [cb_retain addObjectsFromArray:@[ scene, layer, cur_c, cover ]];
+                            fg_scene_taken = YES;
+                        }
+                    }
+                    fg_scene_layer = nil;
+                }
                 // Pre-overwrite render-pass depth/MV snapshot for opt-in FG pass capture.
                 {
                     struct fg_pass_targets *ow_slot = NULL;
@@ -2518,6 +2563,34 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                     threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
                 [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
                              visibilityOptions:MTL4VisibilityOptionDevice];
+                ce4_stages_dirty |= MTLStageDispatch;
+                compute_dirty = 0;
+                break;
+            }
+            case K_SMOOTH_CONES: {
+                // WINMAC_CONES_SMOOTH (cones-smooth.h): the contact darkening's noise, right after its pass.
+                if (len != 6) { ok = 0; break; }
+                id<MTLTexture> cones = o[0] ? OBJ(o[0]) : nil, cones_depth = o[1] ? OBJ(o[1]) : nil;
+                id<MTLTexture> between = cones && cones_depth ? cones_between(cones) : nil;
+                if (!between || !cones_pipeline() || !cones_now(o[4])) break;
+                M4_PREP_DISPATCH();
+                if (!ok) break;
+                [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                             visibilityOptions:MTL4VisibilityOptionDevice];
+                [ce4 setComputePipelineState:cones_pipeline()];
+                M4_RESET_C();
+                [at_c setTexture:cones_depth.gpuResourceID atIndex:1];
+                if (!cb_retain) cb_retain = [NSMutableArray new];
+                [cb_retain addObject:between];
+                for (int i = 0; i < 2 * (int)(o[3] >> 32); i++) {
+                    struct cones_args ca = cones_round(o, i);
+                    [at_c setTexture:(i & 1 ? between : cones).gpuResourceID atIndex:0];
+                    [at_c setTexture:(i & 1 ? cones : between).gpuResourceID atIndex:2];
+                    [at_c setAddress:M4_TLAB(&ca, sizeof(ca)) atIndex:0];
+                    [ce4 dispatchThreadgroups:MTLSizeMake((ca.size[0] + 7) / 8, (ca.size[1] + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                    [ce4 barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
+                                 visibilityOptions:MTL4VisibilityOptionDevice];
+                }
                 ce4_stages_dirty |= MTLStageDispatch;
                 compute_dirty = 0;
                 break;

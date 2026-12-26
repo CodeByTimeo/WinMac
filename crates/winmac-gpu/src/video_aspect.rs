@@ -31,7 +31,10 @@ pub(crate) fn fit(
         || h == 0
         || x != 0.0
         || y != 0.0
-        || width != w as f32
+        // A full-height movie viewport can extend past the right edge.
+        // Fit to the visible target even when the scissor clips that excess.
+        || !width.is_finite()
+        || width < w as f32
         || height != h as f32
         || left != 0
         || top != 0
@@ -79,6 +82,28 @@ mod tests {
                 fit([w, h], &[vp], &[[0, 0, w, h]]),
                 Some(([x, y, width, height, 1., 0.], rect))
             );
+        }
+    }
+
+    #[test]
+    fn fits_a_wide_video_viewport_only_when_it_covers_the_target() {
+        let size = [2304, 1440];
+        let vp = [0., 0., 3840., 1440., 1., 0.];
+        let full = [0, 0, 3840, 1440];
+        for scissor in [[0, 0, 2304, 1440], full] {
+            assert_eq!(
+                fit(size, &[vp], &[scissor]),
+                Some(([0., 72., 2304., 1296., 1., 0.], [0, 72, 2304, 1296]))
+            );
+        }
+        assert_eq!(fit(size, &[vp], &[[0, 0, 2303, 1440]]), None);
+        assert_eq!(fit(size, &[vp, vp], &[full]), None);
+        for partial in [
+            [1., 0., 3840., 1440., 1., 0.],
+            [0., 0., 2303., 1440., 1., 0.],
+            [0., 0., 3840., 1439., 1., 0.],
+        ] {
+            assert_eq!(fit(size, &[partial], &[full]), None);
         }
     }
 
