@@ -11,6 +11,7 @@ struct CatalogueTests {
         goals(c)
         facts(c)
         everySwitchWorks(c)
+        try choicesInTheGame(c)
         print("Catalogue: \(c.switches.count) switches, \(c.chips.chips.count) chips, settings tabs and goals passed")
     }
 
@@ -55,6 +56,83 @@ struct CatalogueTests {
         precondition(s.chosen("WINMAC_OUTPUT") == "3840x2160")
         s.choose("WINMAC_CONSOLE", nil)
         precondition(s.chosen("WINMAC_OUTPUT") == nil, "and it goes when Series X does")
+    }
+
+    /// What F10 saves in the game beats the launcher by the engine's rules, is named, and can be taken back.
+    static func choicesInTheGame(_ c: Catalogue) throws {
+        // The names and values are those of the engine's own table.
+        let table = try String(contentsOfFile: "crates/winmac-hle/src/settings/options.rs", encoding: .utf8)
+        func pairs(_ text: Substring) -> [String] {
+            var found: [String] = [], rest = text
+            while let start = rest.range(of: "c(\"") , let middle = rest[start.upperBound...].range(of: "\", "), let end = rest[middle.upperBound...].range(of: ")") {
+                found.append("\(rest[start.upperBound..<middle.lowerBound])=\(Double(rest[middle.upperBound..<end.lowerBound])!)")
+                rest = rest[end.upperBound...]
+            }
+            return found
+        }
+        func constant(_ name: String) -> [String] {
+            let start = table.range(of: "const \(name): &[Choice] = &[")!
+            return pairs(table[start.upperBound..<table[start.upperBound...].range(of: "];")!.lowerBound])
+        }
+        for choice in F10.choices {
+            let start = table.range(of: "key: \"\(choice.key)\",")!, block = table[start.upperBound...]
+            let line = block[block.range(of: "choices: ")!.upperBound..<block.range(of: "when: ")!.lowerBound]
+            let engine = line.hasPrefix("SWITCH") ? constant("SWITCH") : line.hasPrefix("STRENGTH") ? constant("STRENGTH") : pairs(line)
+            // Names of filters and scalers are switch values themselves; the engine numbers them.
+            let ours = choice.values.enumerated().map { "\($1.word)=\(Double($1.value) ?? Double($0))" }
+            precondition(engine == ours, "\(choice.key): engine \(engine), launcher \(ours)")
+            precondition(c[choice.target] != nil, "\(choice.target) is not described")
+        }
+
+        let file = """
+        ; Values: default, nearest, linear, metalfx. present_filter = linear is an example.
+        [picture]
+        resolution = 1920x1080
+        present_filter = Nearest ; mine
+        frame_counter = default
+        frame_generation = off
+        vignette = off
+        detail_distance = 1.0
+        taa = 0
+        [controls]
+        mouse_speed = 3x
+        """
+        for ends in ["\n", "\r\n"] {
+            let text = file.replacingOccurrences(of: "\n", with: ends) + ends
+            let saved = F10.read(text)
+            precondition(saved == ["resolution": "1920x1080", "present_filter": "Nearest", "frame_generation": "off", "vignette": "off",
+                                   "detail_distance": "1.0", "taa": "0", "mouse_speed": "3x"], "\(saved)")
+            var s = Settings()
+            func wins() -> Set<String> { Set(F10.wins(saved, over: s, in: c).map(\.key)) }
+            // Old names such as resolution are not read by the game any more, so they beat nothing.
+            precondition(wins() == ["present_filter", "frame_generation", "vignette", "detail_distance", "mouse_speed"], "\(wins())")
+            // The launcher's own choice of these two beats F10; of the filter and the distance it does not.
+            s.choose("WINMAC_METALFX_FG", "1"); s.choose("WINMAC_VIGNETTE", "1")
+            s.choose("WINMAC_METAL_PRESENT_FILTER", "linear"); s.choose("WINMAC_DRAW_SCALE", "0.5")
+            precondition(wins() == ["present_filter", "detail_distance", "mouse_speed"], "\(wins())")
+            // The same value on both sides is no conflict.
+            s.choose("WINMAC_METAL_PRESENT_FILTER", "nearest"); s.choose("WINMAC_DRAW_SCALE", "1.0"); s.choose("WINMAC_MOUSE_SENS", "3")
+            precondition(wins().isEmpty, "\(wins())")
+
+            let cleared = F10.setting(text, ["present_filter": "default", "mouse_speed": "default", "missing": "1"])
+            precondition(cleared == text.replacingOccurrences(of: "present_filter = Nearest ;", with: "present_filter = default ;")
+                .replacingOccurrences(of: "= 3x", with: "= default"), cleared)
+            precondition(F10.setting(cleared, ["present_filter": "Nearest", "mouse_speed": "3x"]) == text, "Undo gives the same file")
+        }
+        // The frame-rate limit is the title's own unless the launcher asks for one.
+        var s = Settings()
+        precondition(F10.wins(["frame_rate": "30"], over: s, in: c).isEmpty)
+        s.choose("WINMAC_FRAME_RATE", "60")
+        precondition(F10.wins(["frame_rate": "30"], over: s, in: c).map(\.chosen) == ["30"])
+        precondition(F10.wins(["detail_distance": "1"], over: Settings(), in: c).map { $0.chosen + $0.asked } == ["100%70% (default)"])
+        // FSR 4 runs on the temporal path.
+        precondition(F10.wins(["upscaler": "temporal"], over: s, in: c).isEmpty)
+        precondition(F10.wins(["upscaler": "spatial"], over: s, in: c).map(\.asked) == ["FSR 4 Lite (default)"])
+        // A pad's choices count once native input is on.
+        s.choose("WINMAC_DUALSENSE_GRIP", "5")
+        precondition(F10.wins(["dualsense_grip": "off"], over: s, in: c).isEmpty)
+        s.choose("WINMAC_DUALSENSE", "1")
+        precondition(F10.wins(["dualsense_grip": "off"], over: s, in: c).map(\.id) == ["WINMAC_DUALSENSE_GRIP"])
     }
 
     static func entries(_ c: Catalogue) {

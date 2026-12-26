@@ -10,6 +10,7 @@ struct WinMacApp: App {
                 .onAppear { if !session.profile.isolated { updater.check() } }
                 .frame(minWidth: 1000, minHeight: 640)
                 .tint(mint)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in session.readF10() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in session.cleanUp() }
         }
         .defaultSize(width: 1280, height: 820)
@@ -147,6 +148,7 @@ struct Launcher: View {
         case .controls:
             PageBody {
                 if s.profile.isolated { Label("Separate profile", systemImage: "person.crop.circle").foregroundStyle(mint) }
+                F10Note(s: s, wins: s.f10Wins().filter { ConfigMapping.personal.contains($0.id) })
                 Controls(settings: s.settings)
                 Panel(spacing: 0) {
                     let shown = inputOptions.filter { opt in s.settings.active.contains { $0.id == opt.id } }

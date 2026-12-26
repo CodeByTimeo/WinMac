@@ -37,7 +37,7 @@ Intro movies: `WINMAC_SKIP_MOVIES=all` tells the game its Bink movies are not th
 
 Press **F10** (fn+F10 on a Mac keyboard), or a pad's **View and Menu buttons together**. Arrows or the d-pad move, Enter or A changes a value, Esc or B goes back, Tab or the shoulders change the page. While the menu is open the game gets no input.
 
-Each change takes effect at once and is written at once to `settings.ini`. `default` leaves what the launcher sets. The menu holds WinMac's own options only; the title's own settings stay the title's.
+Each change takes effect at once and is written at once to `settings.ini`. `default` leaves what the launcher sets. **WinMac.app** names the choices made here that the game uses in place of its own settings, and can put them back to `default` (**Clear them**). The menu holds WinMac's own options only; the title's own settings stay the title's.
 
 ### Picture page
 

@@ -122,6 +122,7 @@ struct PlayPage: View {
                     Text("on top of \(current.name): \(Self.names(own.others))").font(.callout).lineLimit(1).truncationMode(.tail)
                 }.help(own.others.map(\.name).joined(separator: ", "))
             }
+            F10Note(s: s, wins: s.f10Wins().filter { !ConfigMapping.personal.contains($0.id) })
             Text(kept ?? pick.why).font(.callout).foregroundStyle(.secondary).wraps()
         }
     }

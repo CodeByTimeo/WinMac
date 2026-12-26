@@ -32,6 +32,7 @@ struct SwitchesPage: View {
 
     var body: some View {
         let items = list
+        let f10 = Dictionary(uniqueKeysWithValues: s.f10Wins().map { ($0.id, $0) })
         let custom = search.trimmingCharacters(in: .whitespaces).uppercased()
         let addable = Settings.validCustomKey(custom) && Catalogue.app[custom] == nil && s.settings.extra[custom] == nil
             && !Settings.optionKeys.contains(custom)
@@ -66,7 +67,7 @@ struct SwitchesPage: View {
                             Button("Add \(custom)") { s.settings.extra[custom] = ""; selection = custom; search = "" }
                         }
                         ForEach(items) { info in
-                            SwitchRow(s: s, info: info, wide: wide).tag(info.key)
+                            SwitchRow(s: s, info: info, f10: f10[info.key], wide: wide).tag(info.key)
                         }
                     }.listStyle(.inset(alternatesRowBackgrounds: true))
                 }
@@ -96,6 +97,10 @@ struct SwitchesPage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(info.name).font(.title3.bold()).textSelection(.enabled)
                     Text(info.summary).wraps()
+                    if let win = s.f10Wins().first(where: { $0.id == info.key }) {
+                        Text("You chose \(win.chosen) in the game with F10. It is used instead of \(win.asked).").foregroundStyle(warning).wraps()
+                        Button("Clear the F10 choice") { s.clearF10([win]) }.disabled(s.running)
+                    }
                     value(info)
                     Divider()
                     if info.choices == nil { Fact("Values", info.values) }
@@ -135,6 +140,7 @@ struct SwitchesPage: View {
 private struct SwitchRow: View {
     @ObservedObject var s: Session
     let info: SwitchInfo
+    let f10: F10Win?
     let wide: Bool
 
     var body: some View {
@@ -143,6 +149,7 @@ private struct SwitchRow: View {
                 Text(info.name).fontWeight(.medium)
                 Text(info.key).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 if let reason = s.settings.blocked(info.key) { Text(reason).font(.caption).foregroundStyle(warning).wraps() }
+                if let f10 { Text("F10 in the game says \(f10.chosen), and that is used").font(.caption).foregroundStyle(warning).wraps() }
             }
             Spacer(minLength: 8)
             if wide {

@@ -18,6 +18,7 @@ struct SettingsPage: View {
 
     var body: some View {
         PageBody {
+            F10Note(s: s, wins: s.f10Wins().filter { !ConfigMapping.personal.contains($0.id) })
             if tab == .picture { FramePath(settings: s.settings) }
             // In a narrow window the five tabs do not fit beside the explanation: a menu takes their place.
             ViewThatFits(in: .horizontal) {
@@ -170,6 +171,39 @@ struct OptionPicker: View {
         guard !["unset", "unknown"].contains(value) else { return "Default" }
         let label = option.choices.first { $0.0 == value || (Double($0.0) != nil && Double($0.0) == Double(value)) }?.1 ?? info.label(value)
         return "\(label) (default)"
+    }
+}
+
+/// Says which choices saved in the game beat the settings of the app, and takes them back.
+struct F10Note: View {
+    @ObservedObject var s: Session
+    let wins: [F10Win]
+
+    var body: some View {
+        if !wins.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(warning).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(wins.count == 1 ? "1 choice you made in the game with F10 is used instead"
+                         : "\(wins.count) choices you made in the game with F10 are used instead").fontWeight(.semibold).wraps()
+                    ForEach(wins) { win in
+                        Text("\(win.name): \(win.chosen), not \(win.asked)").font(.callout).foregroundStyle(.secondary).wraps()
+                    }
+                }
+                Spacer(minLength: 8)
+                Button(wins.count == 1 ? "Clear it" : "Clear them") { s.clearF10(wins) }.disabled(s.running)
+                    .help(s.running ? "Quit the game first." : "The game then uses the settings of WinMac. Your other F10 choices stay.")
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        } else if !s.f10Cleared.isEmpty {
+            HStack {
+                Text("Cleared. The game uses the settings of WinMac from the next start.").wraps()
+                Spacer(minLength: 8)
+                Button("Undo") { s.undoF10() }.disabled(s.running)
+                Button("OK") { s.forgetF10() }
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(mint.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 
