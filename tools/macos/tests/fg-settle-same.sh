@@ -66,8 +66,8 @@ __attribute__((visibility("default"))) int step_init(id<MTLDevice> d)
     table = [d newArgumentTableWithDescriptor:ad error:nil];
     numbers = [d newBufferWithLength:65536 options:MTLResourceStorageModeShared];
     make_resident(numbers);
-#ifdef QUARTER
-    if (fg_flow_div() != 4) return 0; // it is read once, at the first question
+#ifdef FLOW_DIV
+    if (fg_flow_div() != FLOW_DIV) return 0; // read once, at the first question: asked while this one's value is set
 #endif
     return fg_project_compile(d) && fg_settle_pso;
 }
@@ -329,8 +329,8 @@ lib() { # tree, library, more flags
     clang $flags "$@" -dynamiclib -I"$tree" -I"$tree/x" "$root/step.m" -o "$out"
 }
 lib "$root/old" "$root/old.dylib"
-lib "$root/new" "$root/new.dylib"
-lib "$root/new" "$root/quarter.dylib" -DQUARTER
+lib "$root/new" "$root/new.dylib" -DFLOW_DIV=2
+lib "$root/new" "$root/quarter.dylib" -DFLOW_DIV=4
 # FG_SETTLE_MORE: a file with a function `more` that compares pictures of your own as well (recordings of a game stay out of here).
 clang $flags ${FG_SETTLE_MORE:+-DMORE="\"$FG_SETTLE_MORE\""} "$root/same.m" -o "$root/same"
 WINMAC_METALFX_FG_SETTLE=1 "$root/same" commit "$root/old.dylib" here "$root/new.dylib" quarter "$root/quarter.dylib"
