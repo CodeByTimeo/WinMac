@@ -3291,10 +3291,10 @@ static RESOURCE_FUNCTIONS: Table<32> = {
 /// `format`, console layout `layout` (1 linear), one mip.
 #[cfg(all(test, windows))]
 pub(crate) fn test_texture(width: u64, height: u32, format: u32, layout: u32) -> This {
-    test_texture_for(width, height, format, layout, 0)
+    test_texture_with(width, height, format, layout, 0)
 }
 
-/// What [`test_texture_for`] makes a texture of.
+/// What [`test_texture_with`] makes a texture of.
 #[cfg(test)]
 pub(crate) fn test_texture_desc(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> ResourceDesc {
     ResourceDesc {
@@ -3312,9 +3312,9 @@ pub(crate) fn test_texture_desc(width: u64, height: u32, format: u32, layout: u3
     }
 }
 
-/// [`test_texture`] with the `D3D12_RESOURCE_FLAGS` `flags`.
-#[cfg(all(test, windows))]
-pub(crate) fn test_texture_for(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> This {
+/// [`test_texture`] with `D3D12_RESOURCE_FLAGS`-like `flags` ([`ResourceDesc::flags`]).
+#[cfg(test)]
+pub(crate) fn test_texture_with(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> This {
     let heap = HeapProperties {
         kind: 1,
         cpu_pages: 0,
@@ -3336,6 +3336,12 @@ pub(crate) fn test_texture_for(width: u64, height: u32, format: u32, layout: u32
     );
     assert_eq!(hr, S_OK);
     out
+}
+
+/// [`test_texture`] with the `D3D12_RESOURCE_FLAGS` `flags`.
+#[cfg(test)]
+pub(crate) fn test_texture_for(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> This {
+    test_texture_with(width, height, format, layout, flags)
 }
 
 #[cfg(test)]
