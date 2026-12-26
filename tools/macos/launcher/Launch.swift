@@ -710,7 +710,8 @@ struct Settings: Codable {
               fm.fileExists(atPath: runtime.appendingPathComponent("build/fsr412_native_1080").path) else { return false }
         let built = min(dll, so)
         for source in ["tools/macos/metal-bridge.sh", "tools/macos/fsr4/build.sh",
-                       "tools/metal/fg-projection/projected.h"] {
+                       "tools/macos/fsr4/simd_kernels.py", "tools/metal/fsr4/simd_kernels.metal",
+                       "tools/metal/fsr4/simd_epilogue.h", "tools/metal/fg-projection/projected.h"] {
             if let changed = modified(root.appendingPathComponent(source)), changed > built { return false }
         }
         for folder in ["bridge", "frame-replay"] {
