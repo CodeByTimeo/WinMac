@@ -21,6 +21,19 @@ done
     cat <<'TEST'
     return [code stringByAppendingString:FG_SETTLE_SOURCE];
 }
+// What the step before wmSettle makes of the map: the surface at each drawn pixel and the nearest around it.
+static id<MTLBuffer> around(id<MTLDevice> d, id<MTLLibrary> lib, id<MTLBuffer> mid, const void *numbers, NSUInteger w, NSUInteger h)
+{
+    id<MTLBuffer> out = [d newBufferWithLength:w * h * 8 options:0];
+    id<MTLComputePipelineState> run = [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"wmAround"] error:nil];
+    id<MTLCommandBuffer> cb = [[d newCommandQueue] commandBuffer];
+    id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+    [ce setComputePipelineState:run];
+    [ce setBuffer:mid offset:0 atIndex:0]; [ce setBytes:numbers length:48 atIndex:1]; [ce setBuffer:out offset:0 atIndex:3];
+    [ce dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
+    return out;
+}
 // A car that stays still in both pictures above a fast road, and the road's motion landing on its lower part, as that of
 // something that passes close by the camera does: the car must still be there between them.
 static int still_car(id<MTLDevice> d, id<MTLLibrary> lib)
@@ -54,7 +67,7 @@ static int still_car(id<MTLDevice> d, id<MTLLibrary> lib)
     int32_t fl[4] = { W / 16, H / 16, 2, 0 };
     [ce setComputePipelineState:run];
     [ce setTextures:t withRange:NSMakeRange(0, 8)]; [ce setTexture:t[4] atIndex:8];
-    [ce setBuffer:mid offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
+    [ce setBuffer:around(d, lib, mid, &a, W, H) offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
     [ce setBuffer:field offset:0 atIndex:3]; [ce setBuffer:scene offset:0 atIndex:4]; [ce setBytes:fl length:sizeof fl atIndex:5];
     [ce dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
@@ -137,7 +150,7 @@ static int road_check(int step, id<MTLDevice> d, id<MTLLibrary> lib)
 
     [ce setComputePipelineState:run];
     [ce setTextures:t withRange:NSMakeRange(0, 9)];
-    [ce setBuffer:mid offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
+    [ce setBuffer:around(d, lib, mid, &a, W, H) offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
     [ce setBuffer:field offset:0 atIndex:3]; [ce setBuffer:scene offset:0 atIndex:4]; [ce setBytes:fl length:sizeof fl atIndex:5];
     [ce dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];
@@ -219,7 +232,7 @@ static int glass_check(int test, int speed, id<MTLDevice> d, id<MTLLibrary> lib)
     [ce endEncoding]; ce=[cb computeCommandEncoder];
     [ce setComputePipelineState:run];
     [ce setTextures:t withRange:NSMakeRange(0, 9)];
-    [ce setBuffer:mid offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
+    [ce setBuffer:around(d, lib, mid, &a, W, H) offset:0 atIndex:0]; [ce setBytes:&a length:sizeof a atIndex:1]; [ce setBuffer:camera offset:0 atIndex:2];
     [ce setBuffer:field offset:0 atIndex:3]; [ce setBuffer:scene offset:0 atIndex:4]; [ce setBytes:fl length:sizeof fl atIndex:5];
     [ce dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     [ce endEncoding]; [cb commit]; [cb waitUntilCompleted];

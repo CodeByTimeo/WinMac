@@ -503,7 +503,7 @@ static int fg_pass_capture_mtl4(
     int has_risk = 0;
     __strong id<MTLBuffer> risk_buf = nil;
     size_t risk_off = 0;
-    if (fg_project_enabled && !fg_project_failed && fg_risk_pso) {
+    if (fg_motion_wanted()) {
         [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch
                      visibilityOptions:MTL4VisibilityOptionDevice];
         uint32_t zero_risk = 0;
@@ -564,9 +564,6 @@ static int fg_pass_capture_mtl4(
 
 #include "fg-settle.h"
 #include "fg-scene.h"
-
-// Whether anybody asks how fast the picture moves: the settle step takes fast motion too (`risky` below).
-static BOOL fg_risk_wanted(void) { return !(fg_settle_mode() == 1 && fg_settle_now()); }
 
 static BOOL fg_project_encode_mtl4(
     id<MTL4CommandBuffer> cb_fg4, id<MTL4ArgumentTable> at_c, id<MTLBuffer> ubuf, size_t *uused,
@@ -949,6 +946,7 @@ static BOOL present_mtl4_body_impl(
 
                             BOOL reset_fg = fg_need_reset || fg_snap_reset;
                             BOOL settle = project && fg_settle_now(); // it takes fast motion too, so the motion guard does not count
+                            atomic_store(&fg_motion_unread, settle && fg_settle_mode() == 1);
                             BOOL risky = project && !layered && (reset_fg || (!settle && atomic_load(&fg_motion_hold)));
                             if (project) {
                                 static int last_risk = -1;
@@ -1566,7 +1564,6 @@ static BOOL present_mtl4_body(
 #else
 
 static int mtl4_fx_enabled(void) { return 0; }
-static BOOL fg_risk_wanted(void) { return YES; }
 static void mtl4_fx_init(void) {}
 static void mtl4_fg_project_release(void) {}
 static BOOL present_mtl4_body(

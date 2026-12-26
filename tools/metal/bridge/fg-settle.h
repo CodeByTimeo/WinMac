@@ -8,9 +8,9 @@ static id<MTLBuffer> fg_flow_field, fg_flow_scene, fg_flow_bins, fg_flow_around;
 static NSUInteger fg_flow_w, fg_flow_h, fg_flow_ow, fg_flow_oh, fg_flow_cells;
 static BOOL fg_flow_failed;
 
-// `WINMAC_METALFX_FG_FLOW_DIV=4` (2 unless set): the flow is looked for in pictures a quarter of the output's width in place
-// of half. It was 1.07 ms of the step's 1.5 at 2304x1440 on an M5 Pro, and only speaks where next to nothing moves and the
-// two real pictures still disagree (smoke, a wire in front of the sky, a reflection), and for hard cuts.
+// `WINMAC_METALFX_FG_FLOW_DIV=4` (2 unless set; not the same picture): the flow is looked for in pictures a quarter of the
+// output's width in place of half. It only speaks where next to nothing moves and the two real pictures still disagree (smoke,
+// a wire in front of the sky), for a reflection that drifts over a fast road (a scene without its HUD only), and for hard cuts.
 static NSUInteger fg_flow_div(void)
 {
     static NSUInteger div;
@@ -23,7 +23,7 @@ static NSUInteger fg_flow_div(void)
 }
 
 // How many sizes it is looked for in, each half the one before. The coarsest reaches 8 of its pixels to every side: six in half
-// size pictures 512 output pixels. In the quarter size ones three do: 128. What the flow speaks for stands nearly still.
+// size pictures 512 output pixels. In the quarter size ones three do: 128. Over a fast road wmSettle takes none over 64.
 static int fg_flow_levels(void) { return fg_flow_div() == 4 ? 3 : FG_FLOW_LEVELS; }
 
 static void fg_flow_release(void)
@@ -136,9 +136,9 @@ static BOOL fg_flow_init(NSUInteger outW, NSUInteger outH, NSUInteger cells)
     return YES;
 }
 
-// `beside`: the projection's steps, each needing the one before. They and the check for a hard cut have nothing to do with
-// the flow, so each runs in one of the flow's steps instead of after them: the same work with five waits fewer. A step sets
-// all it needs and may leave the argument table as it likes.
+// `beside`: the projection's steps, each needing the one before. They, the light, the dark edges and the check
+// for a hard cut have nothing to do with the flow, so each runs in one of the flow's steps instead of after them: the same
+// work with four waits fewer. A step sets all it needs and may leave the argument table as it likes.
 static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTable> at, id<MTLTexture> current, id<MTLTexture> previous,
                            id<MTLTexture> motion, u64 scale, void (^const beside[FG_BESIDE])(void)) API_AVAILABLE(macos(26.0))
 {
@@ -153,6 +153,15 @@ static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTabl
         [ce dispatchThreads:FLOW_SIZE(fg_flow_level[i][0]) threadsPerThreadgroup:eight];
     }
     beside[0]();
+    [ce setComputePipelineState:fg_flow_light]; // behind the scene check's place in its buffer
+    [at setTexture:current.gpuResourceID atIndex:0];
+    [at setTexture:previous.gpuResourceID atIndex:1];
+    [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
+    [ce dispatchThreads:MTLSizeMake((current.width + 7) / 8, (current.height + 7) / 8, 1) threadsPerThreadgroup:eight];
+    [ce setComputePipelineState:fg_flow_dim]; // the pictures as for the light
+    [at setTexture:motion.gpuResourceID atIndex:2];
+    [at setAddress:scale atIndex:1];
+    [ce dispatchThreadgroups:one threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
     FLOW_THEN(MTLStageDispatch, MTLStageBlit | MTLStageDispatch);
     for (int i = 0; i < 2; i++) [ce generateMipmapsForTexture:fg_flow_pic[i]];
     [ce fillBuffer:fg_flow_field range:NSMakeRange(0, fg_flow_field.length) value:0];
@@ -211,15 +220,6 @@ static void fg_flow_encode(id<MTL4ComputeCommandEncoder> ce, id<MTL4ArgumentTabl
     [at setTexture:fg_flow_pic[1].gpuResourceID atIndex:2];
     [at setAddress:fg_flow_field.gpuAddress atIndex:0];
     [ce dispatchThreads:FLOW_SIZE(fg_flow_vec[0][0]) threadsPerThreadgroup:eight];
-    [ce setComputePipelineState:fg_flow_light]; // behind the scene check's place in its buffer
-    [at setTexture:current.gpuResourceID atIndex:0];
-    [at setTexture:previous.gpuResourceID atIndex:1];
-    [at setAddress:fg_flow_scene.gpuAddress atIndex:0];
-    [ce dispatchThreads:MTLSizeMake((current.width + 7) / 8, (current.height + 7) / 8, 1) threadsPerThreadgroup:eight];
-    [ce setComputePipelineState:fg_flow_dim]; // the pictures as for the light
-    [at setTexture:motion.gpuResourceID atIndex:2];
-    [at setAddress:scale atIndex:1];
-    [ce dispatchThreadgroups:one threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
     FLOW_THEN(MTLStageDispatch, MTLStageDispatch);
 #undef FLOW_SIZE
 #undef FLOW_THEN
