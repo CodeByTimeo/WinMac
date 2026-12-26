@@ -1,6 +1,7 @@
+// WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 import SwiftUI
 
-/// Every launch switch with its explanation, for testing and fine tuning.
+/// Every launch switch with its explanation, for testing and fine tuning. Each one is changed right in the list.
 struct SwitchesPage: View {
     @ObservedObject var s: Session
     /// Opens Settings or Controls at an option that lives there.
@@ -16,9 +17,7 @@ struct SwitchesPage: View {
     /// Set from the game's path and the runtime choice, never by hand.
     private static let automatic: Set<String> = ["WINMAC_GAME_DIR", "WINMAC_TITLE_PROFILE", "WINMAC_GPU", "WINMAC_GAME_EXE"]
 
-    private func isSet(_ key: String) -> Bool {
-        Self.managed.contains(key) ? s.settings.values[key] != nil : s.settings.extra[key] != nil
-    }
+    private func isSet(_ key: String) -> Bool { s.settings.chosen(key) != nil }
 
     private var list: [SwitchInfo] {
         var all = Catalogue.app.switches.filter { !Self.automatic.contains($0.key) }
@@ -65,9 +64,10 @@ struct SwitchesPage: View {
     }
 
     private func page(_ items: [SwitchInfo]) -> some View {
+        let f10 = Dictionary(uniqueKeysWithValues: s.f10Wins().map { ($0.id, $0) })
         let custom = search.trimmingCharacters(in: .whitespaces).uppercased()
         let addable = Settings.validCustomKey(custom) && Catalogue.app[custom] == nil && s.settings.extra[custom] == nil
-            && !Self.managed.contains(custom)
+            && !Settings.optionKeys.contains(custom)
         // Beside an open explanation a small window leaves no room for the extra columns.
         return GeometryReader { space in
             let wide = space.size.width > 640
@@ -99,10 +99,7 @@ struct SwitchesPage: View {
                             Button("Add \(custom)") { s.settings.extra[custom] = ""; selection = custom; group = "All"; search = "" }
                         }
                         ForEach(items) { info in
-                            SwitchRow(s: s, info: info, managed: Self.managed.contains(info.key), wide: wide, open: show) { edit in
-                                selection = info.key
-                                if edit { inspector = true }
-                            }.tag(info.key)
+                            SwitchRow(s: s, info: info, f10: f10[info.key], wide: wide).tag(info.key)
                         }
                     }.listStyle(.inset(alternatesRowBackgrounds: true))
                 }
@@ -121,6 +118,10 @@ struct SwitchesPage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(info.name).font(.title3.bold()).textSelection(.enabled)
                     Text(info.summary).wraps()
+                    if let win = s.f10Wins().first(where: { $0.id == info.key }) {
+                        Text("You chose \(win.chosen) in the game with F10. It is used instead of \(win.asked).").foregroundStyle(warning).wraps()
+                        Button("Clear the F10 choice") { s.clearF10([win]) }.disabled(s.running)
+                    }
                     if Self.managed.contains(info.key) {
                         if let reason = s.settings.inactiveReason(info.key), !PadOptions.keys.contains(info.key) {
                             Text(reason).foregroundStyle(warning).wraps()
@@ -144,9 +145,20 @@ struct SwitchesPage: View {
             Text("\(decider.name) decides this one, so a value set here is left out.").foregroundStyle(warning).wraps()
             Button("Open \(decider.name)") { show(decider.id) }
             if s.settings.extra[key] != nil { Button("Remove my value") { s.settings.extra[key] = nil } }
-        } else if info.choices != nil {
-            ChoicePicker(s: s, info: info)
         } else {
+            if let reason = s.settings.blocked(info.key) { Text(reason).foregroundStyle(warning).wraps() }
+            // One of the launcher's own options has a menu for every value it may have, a typed colour aside.
+            if Settings.optionKeys.contains(info.key) {
+                SwitchControl(s: s, info: info)
+            } else {
+                own(info)
+            }
+        }
+    }
+
+    private func own(_ info: SwitchInfo) -> some View {
+        let key = info.key
+        return VStack(alignment: .leading, spacing: 8) {
             Toggle("Use my own value", isOn: Binding(
                 get: { s.settings.extra[key] != nil }, set: { s.settings.extra[key] = $0 ? s.settings.extra[key] ?? "" : nil }))
             if let current = s.settings.extra[key] {
@@ -182,18 +194,16 @@ private struct ChoicePicker: View {
 private struct SwitchRow: View {
     @ObservedObject var s: Session
     let info: SwitchInfo
-    let managed: Bool
+    let f10: F10Win?
     let wide: Bool
-    /// Opens Settings or Controls at an option.
-    let open: (String) -> Void
-    /// Selects this switch, and with true opens the panel to type its value.
-    let select: (Bool) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(info.name).fontWeight(.medium)
                 Text(info.key).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                if let reason = s.settings.blocked(info.key) { Text(reason).font(.caption).foregroundStyle(warning).wraps() }
+                if let f10 { Text("F10 in the game says \(f10.chosen), and that is used").font(.caption).foregroundStyle(warning).wraps() }
             }
             Spacer(minLength: 8)
             if wide {
@@ -201,7 +211,7 @@ private struct SwitchRow: View {
                 Text(chips).font(.callout).foregroundStyle(.secondary).frame(width: 128, alignment: .leading)
                     .help("The chips it was tested on")
             }
-            control.frame(width: 140, alignment: .trailing)
+            SwitchControl(s: s, info: info).frame(width: 170, alignment: .trailing)
         }.padding(.vertical, 4)
     }
 
@@ -210,22 +220,37 @@ private struct SwitchRow: View {
             .map { $0.label.replacingOccurrences(of: " and later", with: "") }
         return tested.isEmpty ? "No result" : tested.joined(separator: ", ")
     }
+}
+
+/// What changes a switch: its menu, or a field where the value is typed.
+private struct SwitchControl: View {
+    @ObservedObject var s: Session
+    let info: SwitchInfo
 
     private var standard: String { info.label(info.defaultValue(family: MacHardware.familyNumber)) }
+    private var mine: String? { s.settings.chosen(info.key) }
+    private var option: Option? { PadOptions.byKey[info.key] ?? allOptions.first { $0.id == info.key } }
+
+    var body: some View {
+        control.labelsHidden()
+            // A value that was set before can always be taken back.
+            .disabled(s.settings.blocked(info.key) != nil && mine == nil)
+    }
 
     @ViewBuilder private var control: some View {
-        if let decider = managed ? nil : s.settings.decider(info.key) {
-            link(decider.name, help: "\(decider.name) decides this one") { open(decider.id) }
-        } else if managed {
-            link(s.settings.values[info.key].map(info.label) ?? standard, help: "Open where this option lives") { open(info.key) }
-        } else if info.choices != nil {
-            ChoicePicker(s: s, info: info) { select(false) }
+        if let option {
+            OptionPicker(s: s, option: option)
+        } else if let choices = info.choices {
+            Picker(info.name, selection: Binding(get: { mine }, set: { s.settings.choose(info.key, $0) })) {
+                Text("\(standard) (default)").tag(nil as String?)
+                ForEach(choices, id: \.self) { Text(info.label($0)).tag(Optional($0)) }
+                if let mine, !choices.contains(mine) { Text(info.label(mine)).tag(Optional(mine)) }
+            }
         } else {
-            let own = s.settings.extra[info.key]
-            Button { select(true) } label: {
-                Text(own.map(info.label) ?? standard).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(own == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(mint))
-            }.help("Type a value in the panel")
+            // Emptied, the field goes back to the default.
+            TextField(info.name, text: Binding(get: { mine ?? "" }, set: { s.settings.choose(info.key, $0.isEmpty ? nil : $0) }),
+                      prompt: Text(standard))
+                .textFieldStyle(.roundedBorder).help(info.values)
         }
     }
 
