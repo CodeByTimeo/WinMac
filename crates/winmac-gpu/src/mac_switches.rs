@@ -1108,6 +1108,24 @@ pub(crate) fn metal_rt_fast_trace() -> u8 {
     })
 }
 
+/// mac, `WINMAC_METAL_RT_FAST_BUILD` (0 unless set; needs [`metal_rt`]): bottom levels are built with
+/// `MTLAccelerationStructureUsagePreferFastBuild`, whatever the title asks. `1`: those it never updates. `2`: also those it
+/// updates. Metal alone, made-up triangles, Apple family 10 (M5 Pro): a build of 6,500 triangles 139 -> 67 us, of 30,000
+/// 702 -> 344 us; with updates 79 -> 68 and 382 -> 346; rays 3 % slower to 4 % faster. Not measured in the title yet.
+pub(crate) fn metal_rt_fast_build() -> u8 {
+    static ON: OnceLock<u8> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let asked = std::env::var("WINMAC_METAL_RT_FAST_BUILD").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0);
+        let on = if metal_rt() { asked.min(2) } else { 0 };
+        if on != 0 {
+            tracing::info!("WINMAC_METAL_RT_FAST_BUILD={on}: bottom levels are built fast (1 those never updated, 2 all)");
+        } else if asked != 0 {
+            tracing::warn!("WINMAC_METAL_RT_FAST_BUILD is ignored: it needs WINMAC_METAL_RT=1");
+        }
+        on
+    })
+}
+
 /// mac, `WINMAC_METAL_RT_COPY=1` (off unless set; needs [`metal_rt`]; Stage 3): the title's copy of
 /// a bottom level makes a Metal structure of its own at the destination, copied on the title's
 /// list. Unset, the destination names the source's structure.
