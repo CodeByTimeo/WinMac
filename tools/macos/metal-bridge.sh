@@ -5930,7 +5930,8 @@ static id<MTLCounterSet> gt_set;
 #define GT_MAX 1024
 struct gt_rec { uint32_t kind, calls, w, h, gx, gy, gz, tx, ty, tz; u64 pipe; uint32_t pipes; u64 last_pipe;
                 // What was encoded untimed since the encoder ahead: buffer copies, fills, texture copies (uploads, downloads), and the buffers' bytes.
-                uint32_t pre_copies, pre_fills, pre_tex; u64 pre_bytes; };
+                uint32_t pre_copies, pre_fills, pre_tex; u64 pre_bytes; uint32_t survey; /* tile-kinds.h */ };
+#include "tile-kinds.h"
 static int gt_env_level(void)
 {
     static int lvl = -1;
@@ -5990,6 +5991,10 @@ static void gt_account_timestamps(const uint64_t *t, const struct gt_rec *rec, i
         ns_per_tick = gt.ns_per_tick;
     }
     if (ns_per_tick > 0) {
+        for (int j = 0; j < n; j++) {
+            const uint64_t a = t[2 * j], b = t[2 * j + 1];
+            if (rec[j].survey && a && a != ~0ull && b != ~0ull && b > a) tile_survey_account(rec[j].survey, rec[j].w, rec[j].h, (double)(b - a) * ns_per_tick / 1e6);
+        }
         // WINMAC_METAL_GPU_TIMES=4: every encoder of a submission with its start and length on the GPU's clock, in
         // the order encoded, and what was encoded untimed ahead of it, for four submissions of 60 encoders or more
         // (the 300th, 600th, 900th and 1,200th). For seeing whose time an interval is: the encoders run one after
