@@ -12,6 +12,7 @@ struct CatalogueTests {
         facts(c)
         everySwitchWorks(c)
         try choicesInTheGame(c)
+        hdrAdvice(c)
         print("Catalogue: \(c.switches.count) switches, \(c.chips.chips.count) chips, settings tabs and goals passed")
     }
 
@@ -133,6 +134,27 @@ struct CatalogueTests {
         precondition(F10.wins(["dualsense_grip": "off"], over: s, in: c).isEmpty)
         s.choose("WINMAC_DUALSENSE", "1")
         precondition(F10.wins(["dualsense_grip": "off"], over: s, in: c).map(\.id) == ["WINMAC_DUALSENSE_GRIP"])
+    }
+
+    /// HDR is offered only where it helps generated frames, and only to a player who has not chosen about it.
+    static func hdrAdvice(_ c: Catalogue) {
+        func asked(_ change: (inout Settings) -> Void = { _ in }, f10: [String: String] = [:], family: Int? = 10, screen: Bool = true) -> Bool {
+            var s = Settings()
+            change(&s)
+            return HDRAdvice.wanted(s, f10: f10, chips: c.chips, family: family, screen: screen)
+        }
+        let macOS26 = Settings.frameGeneration
+        defer { Settings.frameGeneration = macOS26 }
+        Settings.frameGeneration = true
+        precondition(asked(), "frame generation is on by default")
+        precondition(!asked(screen: false) && !asked(family: 9) && !asked(family: nil), "no HDR screen, or another way to make frames")
+        for value in ["0", "1"] { precondition(!asked({ $0.choose("WINMAC_HDR", value) }), "chosen in Settings") }
+        for value in ["off", "on"] { precondition(!asked(f10: ["hdr": value]), "chosen in the game") }
+        precondition(!asked({ $0.choose("WINMAC_METALFX_FG", "0") }) && !asked(f10: ["frame_generation": "off"]), "no generated frames")
+        precondition(asked({ $0.choose("WINMAC_METALFX_FG", "1") }, f10: ["frame_generation": "off"]), "the launcher's choice wins")
+        precondition(!asked({ $0.choose(upscaler.id, "spatial") }), "frame generation needs a temporal upscaler")
+        Settings.frameGeneration = false
+        precondition(!asked(), "nor before macOS 26")
     }
 
     static func entries(_ c: Catalogue) {
