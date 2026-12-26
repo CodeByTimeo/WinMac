@@ -26,6 +26,9 @@ authors is kept; they are not WinMac's own work:
 - crates/winmac-gpu/src/wind_steps.rs, and changes in mac_switches.rs and
   pipeline.rs beside it;
 - the FSR 4 preparation in tools/macos/fsr4/build.sh;
+- crates/winmac-shader/src/emit/postfx.rs, crates/winmac-game/src/prompts/font.rs,
+  crates/winmac-hle/src/modules/title_controls.rs and
+  crates/winmac-loader/src/callhook.rs;
 - changes in crates/winmac-loader/src/masked.rs and crash.rs,
   crates/winmac-hle/src/modules/lifecycle.rs, gameinput.rs and
   gameinput_mac.rs, crates/winmac-shader/src/emit/bitcode.rs and
