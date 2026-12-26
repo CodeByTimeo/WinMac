@@ -585,6 +585,51 @@ pub(crate) fn halves_order_for(container: &[u8]) -> bool {
     all || (!only.is_empty() && only.contains(&blake3::hash(container).to_hex()[..16].to_owned()))
 }
 
+/// The 27 programs `WINMAC_HALVES_LOCAL_FOR=known` names: 3.4 to 2.0 ms of GPU time a frame on an M5 (Apple family 10),
+/// standing. Two that made shadows of trees flicker in sunlight are not among them.
+const HALVES_APART: [&str; 27] = [
+    "0a5d4f9047b3dce4", "0c028454b58543f0", "11eeb27c2d15980d", "136986812880cead", "17af15c4015cb4b6",
+    "191ecaed66eea3b1", "2809db6c31de483d", "2cc4c197ee29e291", "2cfa4a6ad9ef005a", "2da4beb386509b77",
+    "2f03a2df10503cef", "31d703207b51549a", "51e19585b4753814", "55679a0547649d0b", "5c6224a6bc3a4066",
+    "65de113e23fa4fdd", "7168dd781ca7efb9", "71883e40620a567a", "7b2c3c1db2298f44", "804b342cb4b9d1e9",
+    "a53a7977fe762268", "ab5455fc6abb804f", "b7953a05b189dfc1", "bad01f53f53248e5", "c4183d3cbee28e8e",
+    "d3e5b737ea7cc150", "fdd56d97a806bcca",
+];
+
+/// Whether the wave64 program in `container` runs with each 32-lane half as a wave of its own
+/// (`WINMAC_HALVES_LOCAL_FOR=<16-hex hash>[,<hash>...]`, `known` for [`HALVES_APART`], `1` for every
+/// program), without the hand-overs that keep the halves in step. Less exact: a read across the halves
+/// sees only its own half then, which is not what the console computes. Off unless set.
+pub(crate) fn halves_local_for(container: &[u8]) -> bool {
+    static RULE: OnceLock<(bool, Vec<String>)> = OnceLock::new();
+    let (all, only) = RULE.get_or_init(|| {
+        let raw = std::env::var("WINMAC_HALVES_LOCAL_FOR").unwrap_or_default();
+        let raw = if raw.trim() == "known" { HALVES_APART.join(",") } else { raw };
+        let rule = uav_size(Some(&raw));
+        if rule.0 {
+            tracing::info!("WINMAC_HALVES_LOCAL_FOR=1: every wave64 program runs its halves apart");
+        } else if !rule.1.is_empty() {
+            tracing::info!(count = rule.1.len(), programs = ?rule.1, "WINMAC_HALVES_LOCAL_FOR: these programs run their halves apart");
+        } else if !matches!(raw.trim(), "" | "0") {
+            tracing::warn!(value = %raw, "WINMAC_HALVES_LOCAL_FOR: not `1` or a comma list of 16-hex shader hashes; off");
+        }
+        rule
+    });
+    *all || (!only.is_empty() && only.contains(&blake3::hash(container).to_hex()[..16].to_owned()))
+}
+
+/// `options` with nothing that keeps the halves of a wave64 program in step ([`halves_local_for`]).
+pub(crate) fn halves_apart(options: winmac_shader::emit::Options) -> winmac_shader::emit::Options {
+    winmac_shader::emit::Options {
+        halves_exchange: false,
+        halves_walk: false,
+        halves_whole_wave: false,
+        halves_group_skip: false,
+        halves_fast_first: false,
+        ..options
+    }
+}
+
 fn order_rule(name: &'static str) -> (bool, Vec<String>) {
     static RULES: OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, (bool, Vec<String>)>>> = OnceLock::new();
     let map = RULES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -2325,6 +2370,24 @@ pub(crate) mod tests {
         heap_sync_threads, key, overlapping_rule, quick, setting, spans_rule, texture_workers,
         uav_size, whole_wave_lds, writers,
     };
+
+    /// A program with its halves apart has a translation of its own; the others keep theirs.
+    #[test]
+    fn halves_apart_have_a_key_of_their_own() {
+        let on = winmac_shader::emit::Options {
+            halves_local: true,
+            halves_exchange: true,
+            halves_walk: true,
+            halves_whole_wave: true,
+            halves_group_skip: true,
+            halves_fast_first: true,
+            ..Default::default()
+        };
+        let apart = super::halves_apart(on);
+        assert!(apart.halves_local && !apart.halves_exchange && !apart.halves_walk && !apart.halves_whole_wave);
+        assert_ne!(crate::shader_cache::translation_build(on), crate::shader_cache::translation_build(apart));
+        assert_eq!(uav_size(Some(&super::HALVES_APART.join(","))).1.len(), 27);
+    }
 
     #[test]
     fn a_positions_pool_needs_structures_and_a_size_a_dword_can_address() {
