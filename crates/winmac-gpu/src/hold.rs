@@ -664,21 +664,29 @@ mod tests {
 
     #[test]
     fn unreadable_memory_holds_the_queue() {
-        check_unreadable(false);
+        check_unreadable(false, false);
     }
 
     #[test]
     fn unreadable_memory_holds_the_joined_queue() {
-        check_unreadable(true);
+        check_unreadable(true, false);
     }
 
-    fn check_unreadable(joined: bool) {
+    #[test]
+    fn unreadable_memory_still_holds_after_a_submission_finishes() {
+        for joined in [false, true] {
+            check_unreadable(joined, true);
+        }
+    }
+
+    fn check_unreadable(joined: bool, on_completion: bool) {
         use std::cell::Cell;
 
         let mut held = Held::new();
         held.push(2, Item::Segment((), vec![ge(0x100, 1)]));
         held.push(2, Item::Signal(5, 1));
         let value = Cell::new(None);
+        let completion = Cell::new(None);
         let signalled = Cell::new(false);
         let mut run = |_, _: Vec<((), bool)>| {};
         let mut world = World {
@@ -686,7 +694,11 @@ mod tests {
             fence: &|_| 0,
             run: &mut |_, _| {},
             signal: &mut |_, _| signalled.set(true),
-            owed: &mut |_, _| false,
+            owed: &mut |_, _| {
+                let Some(raw) = completion.take() else { return false };
+                value.set(raw);
+                true
+            },
             ahead: false,
             met_ahead: &|_| false,
             joining: joined.then_some(Joining {
@@ -696,13 +708,20 @@ mod tests {
                 run: &mut run,
             }),
         };
+        let publish = |raw| {
+            if on_completion {
+                completion.set(Some(raw));
+            } else {
+                value.set(raw);
+            }
+        };
         for raw in [None, Some(0)] {
-            value.set(raw);
+            publish(raw);
             let p = held.pump(&mut world);
             assert_eq!((p.segments, p.unknown, signalled.get()), (0, 0, false), "joined={joined}, read={raw:?}");
             assert_eq!(held.blocked(world.read)[0].3, [ge(0x100, 1)]);
         }
-        value.set(Some(1));
+        publish(Some(1));
         let p = held.pump(&mut world);
         assert_eq!((p.segments, p.waited.len(), signalled.get()), (1, 1, true));
         assert!(held.is_empty());
