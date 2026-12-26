@@ -452,7 +452,6 @@ If memory is tight or textures turn to coloured noise:
 | `WINMAC_METAL_STATS` | unset | Set to `1` for five-second Rust-side `metal cpu breakdown` lines alongside `metal frame summary` (leaving `metal frame summary` unchanged): per-frame queue CPU phases (`exec`, `bitmap_ms`, `sync_ms`, `sub_ms`, `shadow_ms`, `up_full_ms`, `up_un_ms`, `resolve_ms`, `comp_ms`, `reap_ms`, `sub_wait_ms`, `present_wait_ms`) and per-window frame-time percentiles (`p50_ms`, `p95_ms`, `p99_ms`, `max_ms`, `over_100ms`), plus write-watch `take_many` and placed-view cache sweep timing. Summarized by `BUCKETS=1 tools/macos/score-bench.sh` (or `--buckets`). Zero overhead when unset. |
 | `WINMAC_METAL_BUFFER_CACHE` | `1` | Keeps buffer view entries per recording thread while nothing moves; `0` off |
 | `WINMAC_METAL_CANONICAL_SPANS` | off (the launcher turned it on from 16 to 18 Dec 2026) | `1` routes buffer lookups and GPU page-table entries inside owned multi-wrap spans through the canonical owned `MTLBuffer`, meant to fix disappearing and reappearing geometry. With it on and `WINMAC_METAL_LAZY_RESIDENCY` on (whose 32 MiB steps make those spans), the water showed sharp black squares for a frame at a time, 64x64 render pixels each; they went away with this off alone |
-| `WINMAC_HANDLE_FIX` | off | `1` enables the supported build's instance handle-table guard and bounded-lookup fix (adapted from earlier GPL-3.0-or-later projects, see NOTICE) to prevent multi-core frame freezes where the emptier loses finish-job counts or a view lookup probes forever. Not measured on any Apple family yet. |
 | `WINMAC_METAL_LOOKUP_ARCHIVES` | off | `1` hands the saved pipeline files to Metal 4's compiler too when a pipeline is in none of them, as before. They were already searched, and the compiler is no faster with them, also not for a pipeline whose programs are there with other blending. But its first use opens every file. Measured alone on an M5 Pro (family 10, macOS 27): 0.2 to 0.3 s with 87 files, 0.9 to 1.7 s with 266 (3.8 GB); without it the same compile takes 7 to 10 ms. In play this held the picture for 1.2 to 1.4 s, for example when the pause menu first opened. Other families not measured. |
 | `WINMAC_MTL4_PRESENT_WHEN_DONE` | off | Metal 4 path: `1` gives a present to the GPU only once the frame it shows is done, instead of at once behind a wait; with frame generation both presents, the made picture's first. For stalls of 4 s: in 15 of 15 (five logs, M5 Pro, Apple family 10, macOS 27) a waiting present and MetalFX's temporal scaler stood still together until the present's wait ran out after 4.0 s. The order is the same, and no fence or event is left out. Costs the time from the event to the commit on the CPU (about 0.1 ms alone). Measured on that Mac only. |
 | `WINMAC_METAL_BARRIER_AFTER_PIPES` | off | Comma-separated compute shader hashes after which Metal emits a targeted compute memory barrier. Pairing `WINMAC_METAL_SERIAL_COMPUTE=0` with `WINMAC_METAL_BARRIER_AFTER_PIPES=d511f57ab09c0a90` (the exposure histogram clear) replaces whole-frame direct-dispatch pipeline barriers with one targeted barrier per frame. Not measured on any Apple family yet. |
@@ -487,6 +486,7 @@ If memory is tight or textures turn to coloured noise:
 | `WINMAC_ARENA_KEEP` | `0` | MB of empty streaming memory kept for the next area rather than given back after 2 s, for hitches while driving fast. `256` is a good first try; it costs that much memory. Adapted from earlier GPL-3.0-or-later projects (see NOTICE); on an M5 Pro (Apple family 10), where the GPU sets the pace, these switches together changed nothing in one session each; not measured on other families |
 | `WINMAC_MTL4_EARLY_COMMIT` | off | Milliseconds of encoding after which a long submission is committed in parts, so that the GPU starts on the first while the rest is encoded (`2` is a good first try). Needs `WINMAC_METAL4_CMD=1`, the default. Gains nothing where the GPU holds the frame back. Adapted from earlier GPL-3.0-or-later projects (see NOTICE); on an M5 Pro (Apple family 10), where the GPU sets the pace, these switches together changed nothing in one session each; not measured on other families |
 | `WINMAC_AUDIO_PATIENCE_MS` | `0` | For crackling while the world loads: how long the title's sound output may take nothing before the title may close it and open it again (`1000` is a good first try). The title does that after 100 ms, which is heard as a crackle. The supported build only. Adapted from earlier GPL-3.0-or-later projects (see NOTICE); on an M5 Pro (Apple family 10), where the GPU sets the pace, these switches together changed nothing in one session each; not measured on other families |
+| `WINMAC_HANDLE_FIX` | off; launcher: `1` | For a freeze in which no new frame comes. `1` keeps the title from emptying its table of instances while draw jobs still read it, and ends a lookup that finds nothing: that instance is left out for one frame. The normal lookup is unchanged. Supported build only; read at the start (the line `instance table guarded`). Applies to all Apple families; its speed was not measured. |
 | `WINMAC_XINPUT_ASYNC` | off | `1` polls XInput controllers and dispatches rumble on background threads so Wine HID stalls do not block the title thread |
 | `WINMAC_MSC_SERIAL` | `1` | One shader conversion at a time: D3DMetal's converter gave damaged programs when several ran at once (pipelines refused, a black screen); `0` lets them overlap |
 | `WINMAC_EARLY_CACHED` | `1` | Pipelines started early make their programs from the Metal cache only; the others wait for the draw that asks for them. `0` converts them too |
@@ -799,25 +799,28 @@ measurement of time blocked on compilation.
   cross-queue handoffs during upscaling and presentation, while keeping
   `WINMAC_FSR4=1` on its shared-event Metal 3 bridge). Set `WINMAC_MTL4_FX=0`
   to force the Metal 3 MetalFX fallback for A/B testing. Not measured on any Apple family yet.
-- **`WINMAC_MTL4_QUEUE_RECOVERY`** *(default `1` when `WINMAC_METAL4_CMD=1`)*:
-  Replaces a Metal 4 command queue (`mtl4_queue` or `mtl4_disp_queue`) with a
-  fresh `MTL4CommandQueue` on the same device when macOS revokes it, hits
-  repeated timeouts, or silently ignores submitted work while advancing fences
-  (capped at 32 replacements before falling back to the halt breaker). Adapted
-  from earlier GPL-3.0-or-later projects (see NOTICE). Set `0`
-  to disable queue replacement and keep the immediate halt breaker. Not measured on any Apple family yet.
-- **`WINMAC_MTL4_GPU_TRAIL`** *(default `1` when `WINMAC_METAL4_CMD=1`)*:
-  Stamps a lightweight GPU breadcrumb serial at the end of each Metal 4
-  submission and keeps a 64-entry ring of bound pipeline handles and
-  draw/dispatch/RT counts so any fault or silent queue skip logs the first
-  uncompleted submission. After the first 16 error reports, the first fault on
-  each replacement command or display queue can still print a diagnostic. Trail
-  dumps retain their half-second rate limit. Set `0` to disable the trail and
-  the extra reports. Applies to all Apple families using Metal 4. Synthetic
-  replacement faults tested on M2 Max (Apple family 8) only.
-- **`WINMAC_MTL4_TEST_QUEUE_REPLACE`** *(default `0`, test-only)*: When set to
-  a positive submission count `N`, forces a live `MTL4CommandQueue`
-  replacement once `last_serial >= N` and probes the replacement queue.
+- **`WINMAC_MTL4_QUEUE_RECOVERY`** *(default `1`)*: What happens when macOS
+  drops one of the two Metal 4 command queues (the game's work, and the
+  presents). A queue that macOS revoked is replaced at once. After repeated
+  timeouts (3 in 15 s), or when work counts as done and never ran, WinMac first
+  gives the queue a tiny job and waits up to 2 s for it: a queue that does it is
+  kept. Up to 32 replacements for each queue, then submissions halt as before.
+  The picture can be wrong for a moment, since the lost work is not done again.
+  `0` halts at the first loss. Has no effect with `WINMAC_MTL4_HALT_ON_FAULT=0`.
+  Tested on Apple family 10 (M5 Pro) only, and only with losses that were
+  forced or made up; no real loss of a queue has been seen with it.
+- **`WINMAC_MTL4_GPU_TRAIL`** *(default `1`)*: The GPU writes down the number of
+  each submission behind its work, and WinMac remembers what the last 64 held
+  (dispatches, draws, structure builds, last pipelines). After a GPU error the
+  log names the first submission that was not finished (`mtl4 trail`, at most
+  twice a second). It is also how work that macOS skipped without an error is
+  noticed, so `0` turns that part of the recovery off too. Costs one 8-byte copy
+  a submission; its effect on the frame rate was not measured. Tested on Apple
+  family 10 (M5 Pro) only, without a real loss.
+- **`WINMAC_MTL4_TEST_QUEUE_REPLACE=<N>`** *(default `0`, off)*: For tests only.
+  Replaces the main queue once, after `N` submissions, also with
+  `WINMAC_MTL4_QUEUE_RECOVERY=0`; look for `mtl4 main queue replaced` in the log.
+  Tested on Apple family 10 (M5 Pro) only.
 - **Note on `WINMAC_METAL_GPU_TIMES` with `WINMAC_METAL4_CMD=1`:** Metal 4
   `MTL4CounterHeap` timestamps (`writeTimestampIntoHeap:`) drain prior GPU work
   in the command buffer; use `WINMAC_METAL_GPU_TIMES=1..4` for pass attribution

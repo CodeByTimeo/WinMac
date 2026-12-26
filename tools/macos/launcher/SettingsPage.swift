@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsPage: View {
     @ObservedObject var s: Session
     let open: (Page) -> Void
-    /// The option to show, set when All switches sends the player here.
+    /// The option whose explanation shows. The launcher keeps it while another page is open.
     @Binding var selection: String?
     @State private var tab = SettingsTab.picture
     @AppStorage("settingsInspector") private var inspector = true
@@ -120,7 +120,7 @@ struct OptionRow: View {
                     .buttonStyle(.borderless).help("Back to the default")
                     .accessibilityLabel("Set \(option.name) back to its default")
             }
-            picker.frame(width: 230, alignment: .trailing).disabled(!active)
+            OptionPicker(s: s, option: option) { select?() }.frame(width: 230, alignment: .trailing).disabled(!active)
         }
         .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 50)
         .background(selected ? mint.opacity(0.13) : .clear)
@@ -131,18 +131,25 @@ struct OptionRow: View {
     }
 
     private func set(_ value: String?) {
-        s.settings.values[option.id] = value
-        if let size = s.settings.values["WINMAC_OUTPUT"], !s.settings.supportsOutput(size) { s.settings.values["WINMAC_OUTPUT"] = nil }
+        s.settings.choose(option.id, value)
         select?()
     }
+}
 
-    private var picker: some View {
+/// The menu of an option, the same in Settings, Controls and All switches.
+struct OptionPicker: View {
+    @ObservedObject var s: Session
+    let option: Option
+    var changed: () -> Void = {}
+
+    var body: some View {
         let isUpscaler = option.id == upscaler.id
         let fsr = !isUpscaler || s.fsrInstalled
         let grid = !isUpscaler || s.fsrReducedGrid
-        return Picker(option.name, selection: Binding(get: { s.settings.values[option.id] }, set: { set($0) })) {
+        return Picker(option.name, selection: Binding(
+            get: { s.settings.values[option.id] }, set: { s.settings.choose(option.id, $0); changed() })) {
             Text(isUpscaler ? s.settings.upscalerDefault(fsrInstalled: fsr)
-                 : option.id == "WINMAC_PROMPTS" ? s.settings.padDefault(option) : defaultLabel).tag(nil as String?)
+                 : PadOptions.byKey[option.id] != nil ? s.settings.padDefault(option) : defaultLabel).tag(nil as String?)
             ForEach(isUpscaler ? s.settings.upscalerChoices : option.choices, id: \.0) { value, label in
                 Text(option.id == wineRuntime.id
                      ? s.settings.runtimeLabel(value, label, arm64Installed: s.arm64Installed, crossArch: s.arm64CrossArch)

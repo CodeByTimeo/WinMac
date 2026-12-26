@@ -10,7 +10,51 @@ struct CatalogueTests {
         tabs(c)
         goals(c)
         facts(c)
+        everySwitchWorks(c)
         print("Catalogue: \(c.switches.count) switches, \(c.chips.chips.count) chips, settings tabs and goals passed")
+    }
+
+    /// All switches changes each switch right in its list: a value chosen there reaches the game, or the row says why not.
+    static func everySwitchWorks(_ c: Catalogue) {
+        // These become other switches on the way (Settings.environment), or are set by the launcher itself.
+        let turnedInto = [upscaler.id: "WINMAC_FSR4", wineRuntime.id: "WINMAC_WINE_ARM64"]
+        let automatic: Set = ["WINMAC_GAME_DIR", "WINMAC_TITLE_PROFILE", "WINMAC_GPU", "WINMAC_GAME_EXE", "WINMAC_WINE_ARM64",
+                              "WINMAC_ARM64_TRANSLATOR", "WINMAC_FSR4", "WINMAC_FSR4_MODE", "BRIDGE_DIR"]
+        var reasons = Set<String>()
+        for rays in [nil, "0", "1", "compute", "hybrid"] as [String?] {
+            for pad in [nil, "1"] as [String?] {
+                var base = Settings()
+                base.values["RAYS"] = rays
+                base.values["WINMAC_DUALSENSE"] = pad
+                for info in c.switches where !automatic.contains(info.key) && !["RAYS", "WINMAC_DUALSENSE"].contains(info.key) {
+                    var s = base
+                    let option = PadOptions.byKey[info.key] ?? allOptions.first { $0.id == info.key }
+                    let value = info.key == PadOptions.rgb ? "2864FF" : option?.choices.first?.0 ?? info.choices?.last ?? "7"
+                    let before = s.blocked(info.key)
+                    s.choose(info.key, value)
+                    precondition(s.chosen(info.key) != nil, "\(info.key) was not kept")
+                    precondition((s.values[info.key] == nil) != (s.extra[info.key] == nil), "\(info.key) is kept in one place")
+                    if let before {
+                        precondition(!before.contains(" above") && !before.contains("under "), "\(info.key): \(before)")
+                        reasons.insert(before)
+                    } else {
+                        let environment = s.environment
+                        precondition(environment[info.key] ?? environment[turnedInto[info.key] ?? ""] != nil, "\(info.key) does not reach the game with RAYS \(rays ?? "unset")")
+                    }
+                    s.choose(info.key, nil)
+                    precondition(s.chosen(info.key) == nil, "\(info.key) does not go back to its default")
+                }
+            }
+        }
+        precondition(reasons.contains("Works when Lighting is set to Compute rays.") && reasons.contains("Turn on Native DualSense input."), "\(reasons)")
+        var s = Settings()
+        s.choose("WINMAC_OUTPUT", "3840x2160")
+        precondition(s.chosen("WINMAC_OUTPUT") == nil, "Series S does not have this size")
+        s.choose("WINMAC_CONSOLE", "series-x")
+        s.choose("WINMAC_OUTPUT", "3840x2160")
+        precondition(s.chosen("WINMAC_OUTPUT") == "3840x2160")
+        s.choose("WINMAC_CONSOLE", nil)
+        precondition(s.chosen("WINMAC_OUTPUT") == nil, "and it goes when Series X does")
     }
 
     static func entries(_ c: Catalogue) {

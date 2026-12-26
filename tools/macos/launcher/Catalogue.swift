@@ -156,6 +156,47 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 // `world` inside the enum is its own case.
 private var winmacWorld: [Option] { world }
 
+// MARK: - One switch
+
+extension Settings {
+    /// The launcher's own options keep their value in `values`; every other switch keeps it in `extra`.
+    static let optionKeys = PadOptions.keys.union(allOptions.map(\.id))
+
+    /// The player's own value of a switch, nil at its default.
+    func chosen(_ key: String) -> String? { Self.optionKeys.contains(key) ? values[key] : extra[key] }
+
+    mutating func choose(_ key: String, _ value: String?) {
+        guard Self.optionKeys.contains(key) else { extra[key] = value; return }
+        if PadOptions.keys.contains(key) { selectPad(key, value) } else { values[key] = value }
+        if let size = values["WINMAC_OUTPUT"], !supportsOutput(size) { values["WINMAC_OUTPUT"] = nil }
+    }
+
+    /// Why the game would not get this switch with the settings as they are, or nil when it does.
+    func blocked(_ key: String) -> String? {
+        if ignoredOverrides.contains(key) { return "Hardware rays decides this one, so your value is left out." }
+        if PadOptions.keys.contains(key) {
+            // The DualSense dialog says where an option is in the dialog. Here every option is in one list.
+            return padDisabledReason(key)?.replacingOccurrences(of: #" (above|under [^.]*)\.$"#, with: ".", options: .regularExpression)
+                .replacingOccurrences(of: "Native input", with: "Native DualSense input")
+        }
+        // Without a shader folder of the player's own Hybrid runs as Hardware rays (`environment`).
+        if hybrid.contains(where: { $0.id == key }), values["RAYS"] == "hybrid", environment["RAYS"] != "hybrid" {
+            return "Hybrid needs your own shader folder (WINMAC_SHADERS_DIR)."
+        }
+        guard Self.optionKeys.contains(key), !active.contains(where: { $0.id == key }) else { return nil }
+        if compute.contains(where: { $0.id == key }) { return "Works when Lighting is set to Compute rays." }
+        if hybrid.contains(where: { $0.id == key }) {
+            return hardwareRays ? "Hardware rays turns this on by itself." : "Works when Lighting is set to Hybrid."
+        }
+        if key == wineRuntime.id { return "Needs macOS 27." }
+        if key.hasPrefix("WINMAC_METALFX_FG") {
+            if !Self.frameGeneration { return "Needs macOS 26." }
+            return values["WINMAC_METALFX_FG"] == "0" ? "Turn on Frame generation first." : "Needs FSR 4 or MetalFX temporal as the upscaler."
+        }
+        return "The Xbox control layout decides this one."
+    }
+}
+
 // MARK: - Goals
 
 /// A way to play: a few settings chosen together. Everything else stays as the player has it.

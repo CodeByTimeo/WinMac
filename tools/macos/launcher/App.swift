@@ -106,8 +106,6 @@ struct Launcher: View {
             Section("This Mac") { ForEach(Page.tools, id: \.self) { item($0) } }
             Section("WinMac") {
                 link("Community", "person.2", "https://fluxer.gg/z1ZmC3sG")
-                link("Buy Me a Coffee", "cup.and.saucer", "https://buymeacoffee.com/sahib453")
-                link("GitHub Sponsors", "heart", "https://github.com/sponsors/sahib453")
             }
         }
         .listStyle(.sidebar)
@@ -166,9 +164,7 @@ struct Launcher: View {
         case .benchmarks: BenchmarksPage(s: s) { page = $0 }
         case .setup: PageBody { system }
         case .switches:
-            SwitchesPage(s: s) { key in
-                if SettingsTab.holding(key) != nil { option = key; page = .settings } else { page = .controls }
-            }
+            SwitchesPage(s: s)
         case .log: PageBody { session }
         case .help: PageBody { help }
         }

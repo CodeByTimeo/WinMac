@@ -191,6 +191,8 @@ static void mtl4_fx_init(void)
         mtl4_disp_ev = dev4;
         mtl4_disp_fence_armed = 0;
         mtl4_disp_done_val = 0;
+        m4q_rings[M4Q_SCREEN] = (struct m4q_ring){
+            MTL4_PRES_RING, mtl4_pres_alloc, mtl4_pres_cb, mtl4_pres_sem, mtl4_pres_ubuf, MTL4_PRES_UBUF_BYTES };
         mtl4_fx_is_ready = 1;
     }
 }
@@ -539,7 +541,7 @@ static int fg_pass_capture_mtl4(
     [cap_retain addObject:snap_m];
     dispatch_semaphore_t csem = mtl4_pres_sem[cap_slot];
     MTL4CommitOptions *copts = [MTL4CommitOptions new];
-    uint32_t cap_qgen = atomic_load_explicit(&mtl4_queue_gen, memory_order_relaxed);
+    uint32_t cap_qgen = m4q_epoch(M4Q_MAIN);
     [copts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
         (void)cap_retain;
         if (cap_unres) { for (id<MTLAllocation> al in cap_unres) unresident(al); }
@@ -689,8 +691,8 @@ static BOOL present_mtl4_body_impl(
     u64 start, u64 before_fg, u64 before_real, u64 real_ns) API_AVAILABLE(macos(26.0))
 {
     if (!mtl4_fx_is_ready || !mtl4_disp_queue) return NO;
-    mtl4_check_queue_health_locked();
-    mtl4_check_disp_queue_health_locked(&mtl4_disp_queue, &mtl4_disp_fence, &mtl4_disp_fence_armed, &mtl4_disp_done_val);
+    m4q_tend();
+    m4q_tend_screen(&mtl4_disp_queue, &mtl4_disp_fence, &mtl4_disp_fence_armed, &mtl4_disp_done_val);
     if (atomic_load(&mtl4_gpu_halted)) {
         pthread_mutex_unlock(&submit_lock);
         a->width = target.width;
@@ -1041,7 +1043,7 @@ static BOOL present_mtl4_body_impl(
                                 fg_gtr_copy = malloc(sizeof(fg_gtr[0]));
                                 if (fg_gtr_copy) memcpy(fg_gtr_copy, &fg_gtr[0], sizeof(fg_gtr[0]));
                             }
-                            uint32_t fg_qgen = atomic_load_explicit(&mtl4_queue_gen, memory_order_relaxed);
+                            uint32_t fg_qgen = m4q_epoch(M4Q_MAIN);
                             MTL4CommitOptions *fgopts = [MTL4CommitOptions new];
                             [fgopts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
                                 (void)fg_retain;
@@ -1165,7 +1167,7 @@ static BOOL present_mtl4_body_impl(
             if (seed_src) [seed_retain addObject:seed_src];
             [seed_retain addObject:fg_seed_dst];
             dispatch_semaphore_t ssem = mtl4_pres_sem[seed_slot];
-            uint32_t seed_qgen = atomic_load_explicit(&mtl4_queue_gen, memory_order_relaxed);
+            uint32_t seed_qgen = m4q_epoch(M4Q_MAIN);
             MTL4CommitOptions *sopts = [MTL4CommitOptions new];
             [sopts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
                 (void)seed_retain;
@@ -1303,7 +1305,7 @@ static BOOL present_mtl4_body_impl(
         [cb_i4 endCommandBuffer];
 
         dispatch_semaphore_t isem = mtl4_pres_sem[disp_ip_slot];
-        __block uint32_t idisp_gen = atomic_load_explicit(&mtl4_disp_gen, memory_order_relaxed);
+        __block uint32_t idisp_gen = m4q_epoch(M4Q_SCREEN);
         MTL4CommitOptions *iopts = [MTL4CommitOptions new];
         __block u64 interp_commit_ns = now_ns();
         [iopts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
@@ -1329,7 +1331,7 @@ static BOOL present_mtl4_body_impl(
         id<CAMetalDrawable> made = drawable_interp;
         void (^show_it)(id<MTL4CommandQueue>) = ^(id<MTL4CommandQueue> to) {
             interp_commit_ns = now_ns();
-            idisp_gen = atomic_load_explicit(&mtl4_disp_gen, memory_order_relaxed);
+            idisp_gen = m4q_epoch(M4Q_SCREEN);
             [to waitForDrawable:made];
             [to commit:&cb_i4 count:1 options:iopts];
             [to signalDrawable:made];
@@ -1348,11 +1350,11 @@ static BOOL present_mtl4_body_impl(
     if (!mtl4_wait_sem(mtl4_pres_sem[rp_slot], "present_real")) {
         if (show_made)
             present_in_turn((id<MTLSharedEvent>)mtl4_xev, handoff_val, mtl4_wait_secs(), ^{
-                pthread_mutex_lock(&mtl4_disp_commit_lock);
+                pthread_mutex_lock(&m4q_screen_commit);
                 id<MTL4CommandQueue> to = (id<MTL4CommandQueue>)mtl4_disp_queue;
                 [to waitForEvent:mtl4_xev value:handoff_val];
                 show_made(to);
-                pthread_mutex_unlock(&mtl4_disp_commit_lock);
+                pthread_mutex_unlock(&m4q_screen_commit);
             });
         pthread_mutex_unlock(&submit_lock);
         a->width = target.width; a->height = target.height;
@@ -1464,7 +1466,7 @@ static BOOL present_mtl4_body_impl(
 
     [cb_r4 endCommandBuffer];
     dispatch_semaphore_t rsem = mtl4_pres_sem[rp_slot];
-    __block uint32_t rdisp_gen = atomic_load_explicit(&mtl4_disp_gen, memory_order_relaxed);
+    __block uint32_t rdisp_gen = m4q_epoch(M4Q_SCREEN);
     NSMutableArray<id<MTLAllocation>> *real_defer_unres = defer_unresident_take();
     MTL4CommitOptions *ropts = [MTL4CommitOptions new];
     __block u64 real_commit_ns = now_ns();
@@ -1501,14 +1503,14 @@ static BOOL present_mtl4_body_impl(
     if (in_turn) {
         present_in_turn((id<MTLSharedEvent>)mtl4_xev, handoff_val, mtl4_wait_secs(), ^{
             // The queue as it is now: a fault may have replaced it since.
-            pthread_mutex_lock(&mtl4_disp_commit_lock);
+            pthread_mutex_lock(&m4q_screen_commit);
             id<MTL4CommandQueue> to = (id<MTL4CommandQueue>)mtl4_disp_queue;
-            rdisp_gen = atomic_load_explicit(&mtl4_disp_gen, memory_order_relaxed);
+            rdisp_gen = m4q_epoch(M4Q_SCREEN);
             real_commit_ns = now_ns();
             [to waitForEvent:mtl4_xev value:handoff_val];
             if (show_made) show_made(to);
             show(to);
-            pthread_mutex_unlock(&mtl4_disp_commit_lock);
+            pthread_mutex_unlock(&m4q_screen_commit);
         });
     } else {
         show(dq4);
