@@ -9,9 +9,10 @@
 //! virtual GPU of a hosted Mac under macOS 26. On a real M5 Pro the block
 //! order is the same (checked block by block), but the device takes the
 //! levels' sum on 128 bytes itself, where the virtual GPU rounded the total
-//! to 256; so `size` below is that sum. The start-up check in winmac-gpu
-//! still compares the device's size and order against this reckoning shape
-//! by shape and leaves a class off where they differ.
+//! to 256; so `size` below is that sum, and [`size_matches`] accepts either
+//! answer. The start-up check in winmac-gpu still compares the device's size
+//! and order against this reckoning shape by shape and leaves a class off
+//! where they differ.
 //!
 //! A level is cut into tiles of 16 KiB (64x32 blocks of 8 bytes, 32x32 of
 //! 16), kept row by row; inside a tile the blocks lie in Z order, x first,
@@ -29,6 +30,14 @@ const TILE: u32 = 16 << 10;
 const LEVEL_ALIGN: u64 = 128;
 /// What the whole texture's size is rounded to, and its place in a heap.
 pub const ALIGN: u64 = 256;
+
+/// Whether `device` is a size a device may give for a texture whose levels sum to `reckoned`
+/// (see [`Order::size`]): the sum itself, on 128, or that sum rounded up to [`ALIGN`]. A real
+/// M5 Pro gives the sum; the virtual GPU this order was read from gave the rounded total.
+/// Anything else is another device's answer, and the check in winmac-gpu leaves the class off.
+pub fn size_matches(reckoned: u64, device: u64) -> bool {
+    device == reckoned || device == reckoned.next_multiple_of(ALIGN)
+}
 
 /// One level.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,6 +361,28 @@ mod tests {
         for &(e, w, h, m, size) in SIZES {
             assert_eq!(Order::new(w, h, m, e).unwrap().size, size, "{w}x{h}, {m} levels, {e} bytes a block");
         }
+    }
+
+    /// Both sizes a device may give are accepted — the sum on 128 and it rounded to 256 — and no other:
+    /// a real M5 Pro gives the sum, the virtual GPU gave the rounded total.
+    #[test]
+    fn both_device_sizes_match_and_no_other() {
+        for &(e, w, h, m, size) in SIZES {
+            let rounded = size.next_multiple_of(ALIGN);
+            assert!(size_matches(size, size), "{w}x{h}: the sum itself");
+            assert!(size_matches(size, rounded), "{w}x{h}: rounded to {ALIGN}");
+            assert!(!size_matches(size, rounded + ALIGN), "{w}x{h}: one more step");
+            assert!(!size_matches(size, size.saturating_sub(128)), "{w}x{h}: less than either");
+            assert!(!size_matches(size, size + 256), "{w}x{h}: plainly more");
+        }
+        // The two shapes direct-textures.sh caught: sum on 128 mod 256, so the two answers differ by 128.
+        let bc5 = Order::new(128, 512, 10, 16).unwrap();
+        assert_eq!(bc5.size, 87936);
+        assert!(size_matches(bc5.size, 87936) && size_matches(bc5.size, 88064));
+        assert!(!size_matches(bc5.size, 87808) && !size_matches(bc5.size, 88192));
+        let bc7 = Order::new(1024, 512, 11, 16).unwrap();
+        assert_eq!(bc7.size, 699520);
+        assert!(size_matches(bc7.size, 699520) && size_matches(bc7.size, 699648));
     }
 
     /// Places read off the device: BC7 1024x1024 (32x32 blocks a tile) and BC1 (64x32).

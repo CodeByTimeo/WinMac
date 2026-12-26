@@ -183,14 +183,20 @@ fn check(element: u32) -> Result<(), String> {
         let what = |s: &str| format!("{width}x{height}, {levels} levels: {s}");
         let order = Order::new(width, height, levels, element).ok_or("no order")?;
         let a = args(format, width, height, levels, READ | VIEWS);
-        match m.direct_size(&a) {
-            Some((size, align)) if size == order.size && ALIGN.is_multiple_of(align) => {}
+        // A device may give the sum on 128 or it rounded to ALIGN (see `apple::size_matches`);
+        // the check's regions take the device's own size, never less.
+        let size = match m.direct_size(&a) {
+            Some((size, align)) if winmac_formats::apple::size_matches(order.size, size) && ALIGN.is_multiple_of(align) => size,
             Some((size, align)) => {
-                return Err(what(&format!("the device takes {size} bytes on {align}, reckoned {} on {ALIGN}", order.size)));
+                return Err(what(&format!(
+                    "the device takes {size} bytes on {align}, reckoned {} on 128 ({} on {ALIGN})",
+                    order.size,
+                    order.size.next_multiple_of(ALIGN)
+                )));
             }
             None => return Err(what("the device or the bridge places no such texture")),
-        }
-        checked(&order, |rows, region| m.direct_rows_in(&a, element, rows, region), |own, rows| {
+        };
+        checked(&order, size, |rows, region| m.direct_rows_in(&a, element, rows, region), |own, rows| {
             m.direct_rows_out(&a, element, own, rows)
         })
         .map_err(|e| what(&e))?;
@@ -207,6 +213,7 @@ const EMPTY: u8 = 0xEE;
 /// with its guards, `rows_out` lays bytes in the memory and gives the texture's rows.
 fn checked(
     order: &Order,
+    device_size: u64,
     rows_in: impl Fn(&[u8], &mut [u8]) -> bool,
     rows_out: impl Fn(&[u8], &mut [u8]) -> bool,
 ) -> Result<(), String> {
@@ -214,16 +221,17 @@ fn checked(
     let len = order.levels.iter().map(|l| l.width as usize * l.height as usize * element).sum::<usize>();
     // Every block its own number, twice different.
     let rows: Vec<u8> = (0..len as u32 / 4).flat_map(|i| (i ^ 0x5A00_0000).to_le_bytes()).collect();
-    let mut region = vec![0u8; order.size as usize + 2 * GUARD];
+    // The region is the size the device itself gives, never less (see `check`).
+    let mut region = vec![0u8; device_size as usize + 2 * GUARD];
     if !rows_in(&rows, &mut region) {
         return Err("the GPU's copy into it failed".into());
     }
-    let own = &region[GUARD..GUARD + order.size as usize];
+    let own = &region[GUARD..GUARD + device_size as usize];
     let read: Vec<u8> = (0..order.levels.len() as u32).flat_map(|l| order.level_rows(own, l).unwrap_or_default()).collect();
     if let Some(at) = read.chunks(element).zip(rows.chunks(element)).position(|(a, b)| a != b) {
         return Err(format!("block {at} does not lie where it was reckoned"));
     }
-    if region[..GUARD].iter().chain(&region[GUARD + order.size as usize..]).any(|&b| b != EMPTY) {
+    if region[..GUARD].iter().chain(&region[GUARD + device_size as usize..]).any(|&b| b != EMPTY) {
         return Err("bytes beside it were written".into());
     }
     // Laid by the processor, other bytes than the GPU put there.
@@ -562,7 +570,10 @@ fn stand(p: Plan, place: Place, size: usize, device: Option<(u64, u64)>) -> Resu
     if !(place.offset as u64).is_multiple_of(ALIGN) {
         return Err(Why::Alignment);
     }
-    if !device.is_some_and(|(bytes, align)| bytes == p.order.size && align != 0 && ALIGN.is_multiple_of(align)) {
+    // The device may give the sum on 128 or it rounded to ALIGN; never give the texture less room than it takes.
+    if !device.is_some_and(|(bytes, align)| {
+        winmac_formats::apple::size_matches(p.order.size, bytes) && bytes <= p.layout.size && align != 0 && ALIGN.is_multiple_of(align)
+    }) {
         return Err(Why::Device);
     }
     let Plan { args, layout, order } = p;

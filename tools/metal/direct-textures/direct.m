@@ -142,13 +142,18 @@ int main(void) { @autoreleasepool {
         char name[64];
         snprintf(name, sizeof name, "%s %ux%u, %u levels", c->block == 8 ? "BC1" : c->format == MTLPixelFormatBC5_RGUnorm ? "BC5" : "BC7", c->width, c->height, c->levels);
         int was = failed;
-        size_t len = rows_of(c), region = c->own + 2 * DIRECT_GUARD;
-        uint8_t *rows = malloc(len), *back = malloc(len), *own = malloc(region), *console = malloc(c->console);
+        size_t len = rows_of(c);
+        uint8_t *rows = malloc(len), *back = malloc(len), *console = malloc(c->console);
         for (size_t i = 0; i < len; i++) rows[i] = noise();
         for (size_t i = 0; i < c->console; i++) console[i] = noise();
         struct placed_args a = describe(c, 5);
         direct_textures(&a);
-        CHECK(a.ok && a.size == c->own && DIRECT_GUARD % a.align == 0, "%s: size %llu on %llu, reckoned %u", name, a.size, a.align, c->own);
+        // A device may give the sum on 128 (`own`) or it rounded to 256; the regions below take its size.
+        unsigned rounded = (c->own + 255) & ~255u;
+        CHECK(a.ok && (a.size == c->own || a.size == rounded) && DIRECT_GUARD % a.align == 0, "%s: size %llu on %llu, reckoned %u (or %u)", name, a.size, a.align, c->own, rounded);
+        size_t devsize = a.ok ? a.size : c->own;
+        size_t region = devsize + 2 * DIRECT_GUARD;
+        uint8_t *own = malloc(region);
 
         // The start-up check's two halves, against winmac-formats' places.
         a = describe(c, 6);
@@ -168,7 +173,7 @@ int main(void) { @autoreleasepool {
         memset(own, 0, region);
         turn(c, rows, 0, own, 2);
         a = describe(c, 7);
-        a.heap = (u64)(uintptr_t)own; a.offset = c->own; a.handle = (u64)(uintptr_t)back; a.resource_id = len; a.align = c->block;
+        a.heap = (u64)(uintptr_t)own; a.offset = devsize; a.handle = (u64)(uintptr_t)back; a.resource_id = len; a.align = c->block;
         memset(back, 0, len);
         direct_textures(&a);
         CHECK(a.ok && !memcmp(back, rows, len), "%s: the GPU reads other blocks than the processor laid", name);

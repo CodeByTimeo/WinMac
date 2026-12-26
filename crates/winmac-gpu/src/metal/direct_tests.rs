@@ -513,9 +513,10 @@ fn the_check_tells_a_device_of_another_order() {
         }
         all
     };
-    let run = |write: Option<usize>, read: Option<usize>, beside: bool| {
+    let run = |devsize: u64, write: Option<usize>, read: Option<usize>, beside: bool| {
         checked(
             &order,
+            devsize,
             |rows, region| {
                 region.fill(EMPTY);
                 for (row, at) in rows.chunks(16).zip(places(write)) {
@@ -534,11 +535,14 @@ fn the_check_tells_a_device_of_another_order() {
             },
         )
     };
-    assert_eq!(run(None, None, false), Ok(()));
-    assert!(run(Some(100), None, false).unwrap_err().contains("block 100"));
-    assert!(run(None, Some(4000), false).is_err());
-    assert!(run(None, None, true).is_err());
-    assert!(checked(&order, |_, _| false, |_, _| true).is_err());
+    assert_eq!(run(order.size, None, None, false), Ok(()));
+    // A device that gives the total rounded to 256: its larger region, the same order inside it.
+    let rounded = order.size.next_multiple_of(ALIGN);
+    assert_eq!(run(rounded, None, None, false), Ok(()));
+    assert!(run(order.size, Some(100), None, false).unwrap_err().contains("block 100"));
+    assert!(run(order.size, None, Some(4000), false).is_err());
+    assert!(run(order.size, None, None, true).is_err());
+    assert!(checked(&order, order.size, |_, _| false, |_, _| true).is_err());
 }
 
 #[test]
