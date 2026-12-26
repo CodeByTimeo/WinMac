@@ -39,6 +39,7 @@ inline bool3 operator>(float3 a, float3 b) { return { a.r > b.r, a.g > b.g, a.b 
 inline float max(float a, float b) { return fmaxf(a, b); }
 inline float min(float a, float b) { return fminf(a, b); }
 inline float pow(float a, float b) { return powf(a, b); }
+inline float exp(float a) { return expf(a); }
 inline float3 max(float3 a, float3 b) { return float3(max(a.r, b.r), max(a.g, b.g), max(a.b, b.b)); }
 inline float3 max(float3 a, float b) { return max(a, float3(b)); }
 inline float3 pow(float3 a, float b) { return float3(pow(a.r, b), pow(a.g, b), pow(a.b, b)); }
@@ -195,6 +196,23 @@ int main(void)
             before = out;
         }
     }
+    // Shadows: dark light goes up by the factor asked for, light over 40 nits (20 % of white) stays, black stays black, the
+    // colour is kept and nothing darker ends up brighter.
+    for (float lift : { 0.5f, 1.5f, 4.0f }) {
+        struct hdr_picture t = {};
+        t.gain = t.saturation = 1, t.shadows = lift;
+        HdrPicture s = of(t);
+        float before = -1;
+        assert(most(hdr_fit(float3(0.0f), s)) == 0);
+        for (int i = 1; i <= 4096; i++) {
+            float c = i / 4096.0f, n = nits(c), out = hdr_fit(hdr_light(float3(c)), s).r * 10000;
+            assert(out >= before * (1 - 1e-5f));
+            if (n > 0.05f && n < 0.1f) assert(fabsf(out / n - 1 - lift) < 0.04f * (1 + lift));
+            if (n > 40) assert(fabsf(out / n - 1) < 0.001f);
+            before = out;
+        }
+        every([&](float3 c) { assert(same_colour(c, shown(c, s))); });
+    }
     // Paper white 200 where the title's is 300: two thirds of all light.
     struct hdr_picture dim = {};
     dim.gain = 200 / 300.0f, dim.saturation = 1;
@@ -219,19 +237,26 @@ CPP
 
 # How the variables work together. Each is read once a run, so each case is a run of its own.
 cat > "$TMP/set.c" <<'C'
+#include <assert.h>
 #include <stdio.h>
 #include "hdr-options.h"
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct hdr_picture h;
-    const char *headroom = getenv("HEADROOM");
+    const char *headroom = getenv("HEADROOM"), *menu = getenv("MENU_HDR");
+    // The menu's word wins over the launcher's.
+    assert(hdr_asked() == (getenv("WINMAC_HDR") && strcmp(getenv("WINMAC_HDR"), "0")));
+    if (menu) {
+        atomic_store(&hdr_menu[HDR_OUTPUT], atoi(menu) * 1000 + 1);
+        assert(hdr_asked() == atoi(menu) && hdr_shown_off() == !atoi(menu));
+    }
     int asked = hdr_picture_now(&h, headroom ? strtof(headroom, NULL) : 2.5f, 203, 1000);
     printf("%d cap=%.0f", asked, h.cap * 10000);
     printf(" tone=%.0f to %.0f", h.tone * 10000, h.peak * 10000);
     printf(" hud=%.0f x%.3f", h.hud * 10000, hdr_hud_factor());
     printf(" gain=%.3f black=%.2f saturation=%.2f", h.gain, h.black * 10000, h.saturation);
-    printf(" split=%.0f", h.split);
+    printf(" split=%.0f shadows=%.2f", h.split, h.shadows);
     puts("");
 }
 C
@@ -264,6 +289,12 @@ check '1 cap=400 tone=1000 to 400 hud=200 x0.667 gain=1.000 black=0.10' WINMAC_H
 check '1 cap=600 tone=0 to 0 hud=0 ' WINMAC_HDR_PRESET=xdr WINMAC_HDR_HUD=0 WINMAC_HDR_PEAK=600 HEADROOM=4
 check '1 cap=508 tone=0 to 0 hud=0 x1.000 gain=1.000 black=0.00 saturation=1.00 split=1' WINMAC_HDR_CAP=1 WINMAC_HDR_SPLIT=1
 check '0 cap=0' WINMAC_HDR_SPLIT=1
+check '1 cap=0 tone=0 to 0 hud=0 x1.000 gain=1.000 black=0.00 saturation=1.00 split=0 shadows=1.50' WINMAC_HDR_SHADOWS=1.5
+check '1 cap=0 tone=0 to 0 hud=0 x1.000 gain=1.000 black=0.00 saturation=1.00 split=0 shadows=4.00' WINMAC_HDR_SHADOWS=9
+# HDR turned off in the menu while the title draws HDR10: its white is SDR white, nothing is brighter, and the HUD stays with the scene.
+check '1 cap=203 tone=437 to 203 hud=0 x1.000 gain=0.437 black=0.00 saturation=1.00 split=0 shadows=1.00' \
+    MENU_HDR=0 WINMAC_HDR=1 WINMAC_HDR_TITLE_WHITE=465 WINMAC_HDR_HUD=100 WINMAC_HDR_SATURATION=150 WINMAC_HDR_SHADOWS=1 WINMAC_HDR_SPLIT=1
+check '0 cap=0' MENU_HDR=1 WINMAC_HDR=0
 
 check '1 cap=0 tone=0 to 0 hud=200 x0.667 gain=1.000 black=0.00 saturation=1.00 split=1' WINMAC_HDR_HUD=1 WINMAC_HDR_SPLIT=1
 

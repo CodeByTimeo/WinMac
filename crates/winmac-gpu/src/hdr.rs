@@ -28,21 +28,26 @@ struct Hdr {
 }
 
 #[cfg(windows)]
+static HDR: std::sync::OnceLock<Option<Hdr>> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
 fn decided() -> Option<Hdr> {
-    static HDR: std::sync::OnceLock<Option<Hdr>> = std::sync::OnceLock::new();
     *HDR.get_or_init(|| {
-        if !crate::switch::on("WINMAC_HDR") {
+        if !wanted() {
             return None;
         }
         if !crate::metal::on() {
             tracing::warn!("WINMAC_HDR: HDR10 output needs the native Metal backend (WINMAC_GPU=metal); staying SDR");
             return None;
         }
+        // The bridge decides by the same choice, so it has the menu's first.
+        crate::metal::hdr_tell();
         let Some(d) = crate::metal::hdr_display() else {
             tracing::warn!("WINMAC_HDR: no Metal backend to ask the screen; staying SDR");
             return None;
         };
         if d.on == 0 {
+            REFUSED.store(true, Ordering::Release);
             tracing::warn!(
                 headroom_now = d.headroom_now,
                 headroom_most = d.headroom_most,
@@ -77,6 +82,55 @@ pub fn display_info() -> Option<[f32; 3]> {
     None
 }
 
+/// HDR10 output as the settings menu asks for it: 0 not at all, 1 off, 2 on.
+static OUTPUT: AtomicU32 = AtomicU32::new(0);
+
+/// Whether HDR10 output is asked for: by the settings menu, else by `WINMAC_HDR`.
+pub fn wanted() -> bool {
+    match OUTPUT.load(Ordering::Acquire) {
+        0 => crate::switch::on("WINMAC_HDR"),
+        v => v == 2,
+    }
+}
+
+/// Where HDR10 output stands. The title takes HDR or SDR once, when its graphics start, so this is asked without deciding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The title has not asked yet, or it was told SDR because nobody asked for HDR.
+    Sdr,
+    /// HDR was asked for and no screen has room for it.
+    NoScreen,
+    /// The title draws HDR10.
+    Hdr,
+}
+
+/// [`Standing`], now.
+pub fn standing() -> Standing {
+    #[cfg(windows)]
+    match HDR.get() {
+        Some(Some(_)) => return Standing::Hdr,
+        Some(None) if REFUSED.load(Ordering::Acquire) => return Standing::NoScreen,
+        _ => {}
+    }
+    Standing::Sdr
+}
+
+#[cfg(windows)]
+static REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// The paper white the title's own curve runs at now, in nits (`winmac_hle::settings` reads it from the title): what the HUD's
+/// and the picture's brightness count from. `WINMAC_HDR_TITLE_WHITE` wins.
+pub fn title_white(nits: i32) {
+    static LAST: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    if (100..=1000).contains(&nits)
+        && LAST.swap(nits, Ordering::AcqRel) != nits
+        && std::env::var_os("WINMAC_HDR_TITLE_WHITE").is_none()
+    {
+        ask(Tune::TitleWhite, Some(f64::from(nits)));
+        tracing::info!(nits, "WINMAC_HDR: the paper white the title draws HDR at");
+    }
+}
+
 /// Diffuse white of SDR pictures on the HDR10 layer, in nits (`WINMAC_HDR_PAPER_WHITE`,
 /// 80 to 500, 203 unless set); `None` for SDR. The photo mode's PNG maps PQ back with it.
 pub fn paper_white() -> Option<f32> {
@@ -97,6 +151,8 @@ pub enum Tune {
     ToneMap = 1,
     /// The white of the title's HUD in nits, 0 as the title draws it.
     Hud = 2,
+    /// The paper white the title's own curve runs at, in nits ([`title_white`]).
+    TitleWhite = 3,
     /// The screen's brightest, in nits.
     Peak = 4,
     /// The picture's paper white, in nits.
@@ -109,9 +165,13 @@ pub enum Tune {
     Preset = 8,
     /// The left half as the title made it: 0 off, 1 on.
     Split = 9,
+    /// How much the darkest parts are lifted, 0 to 4.
+    Shadows = 10,
+    /// HDR10 output itself: 0 off, 1 on. Given to a title that runs in HDR10, off holds the picture to what SDR has.
+    Output = 11,
 }
 
-const TUNES: usize = 10;
+const TUNES: usize = 12;
 
 impl Tune {
     /// The environment variable that says it where the settings menu does not.
@@ -120,12 +180,15 @@ impl Tune {
             Tune::Cap => "WINMAC_HDR_CAP",
             Tune::ToneMap => "WINMAC_HDR_TONE_MAP",
             Tune::Hud => "WINMAC_HDR_HUD",
+            Tune::TitleWhite => "WINMAC_HDR_TITLE_WHITE",
             Tune::Peak => "WINMAC_HDR_PEAK",
             Tune::PaperWhite => "WINMAC_HDR_SCENE_WHITE",
             Tune::Black => "WINMAC_HDR_BLACK",
             Tune::Saturation => "WINMAC_HDR_SATURATION",
             Tune::Preset => "WINMAC_HDR_PRESET",
             Tune::Split => "WINMAC_HDR_SPLIT",
+            Tune::Shadows => "WINMAC_HDR_SHADOWS",
+            Tune::Output => "WINMAC_HDR",
         }
     }
 }
@@ -138,6 +201,12 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Asks for `option` to be `value` from the next present on; `None`: as its environment variable says.
 pub fn ask(option: Tune, value: Option<f64>) {
+    let mut value = value;
+    if option == Tune::Output {
+        OUTPUT.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Release);
+        // The bridge has no default for this one while the title runs: it is told what the default is.
+        value = Some(f64::from(u8::from(wanted())));
+    }
     // As the bridge takes it: thousandths and one more, so that 0 is "nothing asked".
     let code = value.map_or(0, |v| (v.clamp(0.0, 10_000.0) * 1000.0).round() as u32 + 1);
     ASKED[option as usize].store(code, Ordering::Release);
@@ -227,6 +296,20 @@ mod tests {
         assert!(pending());
         assert_eq!(take(), vec![(0, 1), (2, 0), (4, 10_000_001), (6, 51)]);
         assert!(!pending() && take().is_empty());
+        // HDR itself: the menu wins over the launcher's switch, and the bridge is told the default in words.
+        assert!(!wanted());
+        ask(Tune::Output, Some(1.0));
+        assert!(wanted());
+        assert_eq!(take(), vec![(11, 1001)]);
+        ask(Tune::Output, None);
+        assert!(!wanted());
+        assert_eq!(take(), vec![(11, 1)]);
+        // The title's paper white, once for each change; what no slider gives is left out.
+        title_white(465);
+        title_white(465);
+        title_white(0);
+        assert_eq!(take(), vec![(3, 465_001)]);
+        assert_eq!(standing(), Standing::Sdr);
     }
 
     #[test]
@@ -236,7 +319,7 @@ mod tests {
         let names: Vec<&str> = table.split('"').skip(1).step_by(2).collect();
         assert_eq!(names.len(), TUNES);
         use Tune::*;
-        for t in [Cap, ToneMap, Hud, Peak, PaperWhite, Black, Saturation, Preset, Split] {
+        for t in [Cap, ToneMap, Hud, TitleWhite, Peak, PaperWhite, Black, Saturation, Preset, Split, Shadows, Output] {
             assert_eq!(names[t as usize], t.environment());
         }
     }

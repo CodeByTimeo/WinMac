@@ -746,12 +746,11 @@ static SETTINGS_APPLY: AtomicUsize = AtomicUsize::new(0);
 static SETTINGS_ASK: AtomicUsize = AtomicUsize::new(0);
 
 extern "system" fn settings_applied(manager: usize, settings: usize, flag: u32) -> u64 {
-    // SAFETY: the title's settings block, writable on the applying thread.
-    unsafe { winmac_hle::settings::applying(settings as *mut u8) };
     // SAFETY: original function with its own arguments.
     let original: extern "system" fn(usize, usize, u32) -> u64 =
         unsafe { std::mem::transmute(SETTINGS_APPLY.load(Ordering::Acquire)) };
-    original(manager, settings, flag)
+    // SAFETY: the title's manager and settings block, writable on the applying thread.
+    unsafe { winmac_hle::settings::applied(manager, settings as *mut u8, || original(manager, settings, flag)) }
 }
 
 extern "system" fn settings_asked(manager: usize) -> u64 {
@@ -776,6 +775,7 @@ pub fn title_settings(base: usize) {
     ];
     if group_matches(base, &group) && place_group(base, &group) {
         winmac_hle::settings::hook_manager(m.current_at, m.pending_flag_at);
+        winmac_hle::settings::hook_hdr_sliders(base + m.hdr_listener, base + m.hdr_paper_white);
         tracing::debug!("hook: title frame settings manager detoured (motion blur)");
     }
 }

@@ -75,11 +75,11 @@ pub(super) struct Menu {
 
 // Every per-page array is sized by this list (the cursor and the first row shown), so a page added here has its slots.
 // The read-only keys tab keeps a stable index across hotplug.
-const PAGES: [Option<Page>; 4] = [Some(Page::Picture), Some(Page::Controls), None, Some(Page::DualSense)];
+const PAGES: [Option<Page>; 5] = [Some(Page::Picture), Some(Page::Hdr), Some(Page::Controls), None, Some(Page::DualSense)];
 
 impl Menu {
     fn pages(&self) -> &'static [Option<Page>] {
-        if self.dualsense { &PAGES } else { &PAGES[..3] }
+        if self.dualsense { &PAGES } else { &PAGES[..4] }
     }
 
     fn route(&mut self, dualsense: bool) {
@@ -93,7 +93,7 @@ impl Menu {
     }
 }
 const ALL_PAGES: usize = PAGES.len();
-const KEYS_PAGE: usize = 2;
+const KEYS_PAGE: usize = 3;
 
 /// The line every page shows under its own: the title's own menus would undo or fight what WinMac sets.
 const DONT_TOUCH: &str = "Please do not touch any graphics or control settings in the game's menus.";
@@ -227,6 +227,7 @@ const KEY_WHAT_AT: u16 = 22;
 fn page_name(page: usize) -> &'static str {
     match PAGES[page] {
         Some(Page::Picture) => "Picture",
+        Some(Page::Hdr) => "HDR",
         Some(Page::Controls) => "Controls",
         Some(Page::DualSense) => "DualSense",
         None => "Keys",
@@ -260,7 +261,9 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
             match s.opts[i].def.target {
                 super::Target::DualSense(Control::Limiter) => Observer::Limiter.ready(),
                 // Without HDR10 output they would change nothing.
-                super::Target::Hdr(_) => winmac_gpu::hdr::display_info().is_some(),
+                super::Target::Hdr(tune) => {
+                    tune == winmac_gpu::hdr::Tune::Output || winmac_gpu::hdr::standing() == winmac_gpu::hdr::Standing::Hdr
+                }
                 super::Target::TestSpeaker
                 | super::Target::DualSense(Control::Speaker | Control::Scanner | Control::SpeakerLevel) => Observer::Speaker.ready(),
                 _ => true,
@@ -551,6 +554,12 @@ fn rule() -> Row {
     row(Band::Rule, Vec::new())
 }
 
+/// When a change of `def` takes effect in this run: HDR can only be turned off and on again at once where the title began with it.
+fn when_of(def: &super::options::Setting) -> When {
+    let started = winmac_gpu::hdr::standing() == winmac_gpu::hdr::Standing::Hdr;
+    if def.target == Target::Hdr(winmac_gpu::hdr::Tune::Output) && !started { When::NextLaunch } else { def.when }
+}
+
 fn when_text(when: When) -> (&'static str, Tone) {
     match when {
         When::Now => ("now", Tone::Now),
@@ -582,6 +591,7 @@ fn show(s: &State) {
     rows.push(row(Band::Title, title));
     let (about_page, tone) = match PAGES[page] {
         Some(Page::Picture) => ("The native Metal backend's picture; changes take effect at once.", Tone::Dim),
+        Some(Page::Hdr) => ("HDR for screens that have it. Too dark? Raise the first two below HDR.", Tone::Dim),
         Some(Page::Controls) => ("The mouse; changes take effect at once.", Tone::Dim),
         Some(Page::DualSense) => dualsense_heading(
             s.menu.usb,
@@ -640,7 +650,7 @@ fn show(s: &State) {
             None => opt.text(opt.wanted),
         };
         spans.push(span(value_at(opt.def.page), value, Tone::Value));
-        let (w, t) = when_text(opt.def.when);
+        let (w, t) = when_text(when_of(opt.def));
         spans.push(span(WHEN_AT, w, t));
         rows.push(row(
             if selected {
@@ -660,7 +670,7 @@ fn show(s: &State) {
     }
     let (effect, effect_tone, state_line) = match selected {
         Some(o) if inactive(o.def.target) => (super::ours_status(o.def.target), Tone::Later, String::new()),
-        Some(o) => (file::when(o.def.when), Tone::Now, super::ours_status(o.def.target)),
+        Some(o) => (file::when(when_of(o.def)), Tone::Now, super::ours_status(o.def.target)),
         None => (String::new(), Tone::Dim, String::new()),
     };
     let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
@@ -810,7 +820,7 @@ mod page_tests {
         assert_eq!(parse(scanner, "on"), parse(scanner, "Dispatch"));
         assert_eq!(parse(scanner, "Environmental radio"), Some(Some(2)));
         assert_eq!(parse(scanner, "Automatic"), Some(Some(3)));
-        assert_eq!(s.menu.pages(), &[Some(Page::Picture), Some(Page::Controls), None]);
+        assert_eq!(s.menu.pages(), &[Some(Page::Picture), Some(Page::Hdr), Some(Page::Controls), None]);
         act_on(&mut s, PREV_PAGE);
         assert_eq!(s.menu.page, KEYS_PAGE);
         show(&s);
@@ -919,7 +929,7 @@ mod page_tests {
 
     #[test]
     fn hdr_rows_show_only_with_hdr_and_their_words_fit() {
-        // No HDR10 output in a test: the Picture page is as it was.
+        // No HDR10 output in a test: the page offers to turn it on from the next start, and nothing else.
         let s = State {
             path: std::path::PathBuf::new(),
             file: file::File::parse(""),
@@ -929,8 +939,11 @@ mod page_tests {
         };
         let hdr = |def: &crate::settings::Setting| matches!(def.target, crate::settings::Target::Hdr(_));
         assert!(on_page(&s, 0).iter().all(|&i| !hdr(s.opts[i].def)));
+        let shown: Vec<_> = on_page(&s, 1).iter().map(|&i| s.opts[i].def).collect();
+        assert_eq!(shown.iter().map(|def| def.key).collect::<Vec<_>>(), ["hdr"]);
+        assert_eq!(when_of(shown[0]), When::NextLaunch);
         let rows: Vec<_> = SETTINGS.iter().filter(|def| hdr(def)).collect();
-        assert_eq!(rows.len(), 9);
+        assert_eq!(rows.len(), 11);
         for def in rows {
             assert!(wrap(def.about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS, "{}", def.about);
             for (index, c) in def.choices.iter().enumerate() {

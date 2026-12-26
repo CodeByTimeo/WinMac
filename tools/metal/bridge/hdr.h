@@ -9,6 +9,8 @@
 // Without the switch none of this runs: the layer, its format and the present shaders are as before.
 // Included once, before layer-hud.h.
 
+#include "hdr-options.h"
+
 // The nits SDR white is mapped to in PQ: BT.2408's reference white.
 #define HDR_REFERENCE_WHITE 203.0
 // The nits a layer in kCGColorSpaceITUR_2100_PQ shows as bright as SDR white (CoreGraphics takes 203, the layer does
@@ -24,21 +26,11 @@ static float hdr_paper_white(void)
     return nits > 0.0f && isfinite(nits) ? fminf(fmaxf(nits, 80.0f), 500.0f) : (float)HDR_REFERENCE_WHITE;
 }
 
-// `WINMAC_HDR_SHADOWS`: how much the darkest parts of the title's HDR10 picture are lifted, 0 to 4; 0 unless set. Light far
-// under 2 % of SDR white is shown at up to 1 + this many times, and the lift is gone at about 10 %, so lamps, signs and the
-// sky stay as they are. By night much of that picture is under 1 % of white. Only the scene: SDR pictures (the UI) stay.
-static double hdr_shadows(void)
-{
-    const char *e = getenv("WINMAC_HDR_SHADOWS");
-    double lift = e && e[0] ? strtod(e, NULL) : 0.0;
-    return lift > 0.0 && lift <= 4.0 ? lift : 0.0;
-}
-
 // The screens' headroom over SDR white (best of all screens), now and at most; filled by hdr_headroom.
 static double hdr_now, hdr_most;
 
 // The headroom HDR10 output uses (the ratio of the brightest PQ value shown to 203 nits), or 0.0 for SDR:
-// `WINMAC_HDR` unset or 0, or no screen with headroom over 1.0. Asked once, on the main thread; not called from
+// not asked for (hdr_asked), or no screen with headroom over 1.0. Asked once, on the main thread; not called from
 // the main thread.
 static double hdr_headroom(void)
 {
@@ -46,9 +38,8 @@ static double hdr_headroom(void)
     static double found = -1.0;
     pthread_mutex_lock(&lock);
     if (found < 0.0) {
-        const char *e = getenv("WINMAC_HDR");
         found = 0.0;
-        if (e && strcmp(e, "0")) {
+        if (hdr_asked()) {
             __block double most = 0.0, now = 0.0;
             dispatch_block_t look = ^{
                 for (NSScreen *s in NSScreen.screens) {
@@ -70,8 +61,8 @@ static double hdr_headroom(void)
             if (most > 1.0) found = fmax(fmin(now, 1600.0 / HDR_REFERENCE_WHITE), fmin(most, 1000.0 / HDR_REFERENCE_WHITE));
             if (found > 0.0)
                 fprintf(stderr, "winmac_metal: WINMAC_HDR: HDR10 output on: screen headroom %.2fx now, %.2fx at most; "
-                                "reporting %.0f nits, paper white %.0f nits, shadows lifted by %.2f\n",
-                        now, most, found * HDR_REFERENCE_WHITE, hdr_paper_white(), hdr_shadows());
+                                "reporting %.0f nits, paper white %.0f nits\n",
+                        now, most, found * HDR_REFERENCE_WHITE, hdr_paper_white());
             else
                 fprintf(stderr, "winmac_metal: WINMAC_HDR: no screen has EDR headroom (%.2fx now, %.2fx at most); staying SDR\n",
                         now, most);
@@ -131,12 +122,7 @@ static NSString *const OUT_COLOUR_SOURCE = @
     "#else\n"
     "static float3 out_colour(float3 c) {\n"
     "    float3 p = pow(saturate(c), 1.0 / 78.84375);\n"
-    "    float3 y = hdr_pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125);\n"
-    "#if LIFTS\n"
-    // By the point's light as the screen shows it, 1.0 at SDR white; one factor for all three, so the colour stays.
-    "    y *= 1.0 + SHADOW_LIFT * exp(-50.0 * WHITES * LAYER_SCALE * dot(y, float3(0.2627, 0.6780, 0.0593)));\n"
-    "#endif\n"
-    "    return hdr_pq(y);\n"
+    "    return hdr_pq(hdr_pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125));\n"
     "}\n"
     "#endif\n";
 
@@ -148,9 +134,6 @@ static id<MTLLibrary> hdr_library(NSString *present_source, int convert, NSError
         @"HDR_OUT" : @(convert ? 1 : 0),
         @"PAPER_WHITE" : [NSString stringWithFormat:@"%.1ff", hdr_paper_white()],
         @"LAYER_SCALE" : [NSString stringWithFormat:@"%.6ff", HDR_LAYER_WHITE / HDR_REFERENCE_WHITE],
-        @"LIFTS" : @(hdr_shadows() > 0.0 ? 1 : 0),
-        @"SHADOW_LIFT" : [NSString stringWithFormat:@"%.4ff", hdr_shadows()],
-        @"WHITES" : [NSString stringWithFormat:@"%.1ff", 10000.0 / HDR_LAYER_WHITE],
     };
     return [device newLibraryWithSource:[OUT_COLOUR_SOURCE stringByAppendingString:present_source] options:o error:e];
 }
@@ -158,7 +141,6 @@ static id<MTLLibrary> hdr_library(NSString *present_source, int convert, NSError
 // 30: what HDR10 output can show, in nits; `on` 0 for SDR. The headrooms are the screens' (for the log).
 // Called with `on` over 0 it sets option `on` - 1 of hdr-options.h instead, for the settings menu (hdr.rs): `max_nits` is its
 // value in thousandths and one more, 0 for what the environment says.
-#include "hdr-options.h"
 struct display_args { u64 on; double max_nits, paper_white, headroom_now, headroom_most; };
 static NTSTATUS hdr_display(void *p)
 {

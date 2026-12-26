@@ -38,6 +38,7 @@ static NSString *const HDR_PICTURE_MATHS = @
     "    float gain, black, saturation;\n"
     "    float split;\n"
     "    float hud;\n"
+    "    float shadows;\n"
     "};\n"
     "static float3 hdr_light(float3 c) {\n"
     "    float3 p = pow(saturate(c), 1.0 / 78.84375);\n"
@@ -69,6 +70,9 @@ static NSString *const HDR_PICTURE_MATHS = @
     "        float s = least < grey ? min(h.saturation, grey / (grey - least)) : h.saturation;\n"
     "        y = max(float3(grey) + (y - float3(grey)) * s, 0.0);\n"
     "    }\n"
+    // The darkest parts, by their light over SDR white (203 nits here): one factor for the three, gone at about 10 %, so
+    // lamps, signs and the sky stay as they are. By night much of the title's picture is under 1 % of white.
+    "    if (h.shadows > 0.0) y *= 1.0 + h.shadows * exp(-50.0 * 10000.0 / 203.0 * dot(y, float3(0.2627, 0.6780, 0.0593)));\n"
     // Black goes to the darkest the screen shows and what is just over it stays apart (BT.2390's black level lift).
     "    if (h.black > 0.0) {\n"
     "        float m = max(y.r, max(y.g, y.b)), e = hdr_code(m), room = 1.0 - e;\n"
@@ -184,9 +188,9 @@ static BOOL hdr_picture_asked(int pq, struct hdr_picture *h, __strong id<MTLRend
         said = now;
         said_headroom = headroom;
         fprintf(stderr, "winmac_metal: HDR picture: screen headroom %.2fx now, cap %.0f nits, tone mapping %.0f to %.0f nits, "
-                        "HUD %.0f nits, paper white %.0f nits, black %.3f nits, saturation %.0f %%\n",
-                headroom, h->cap * 10000, h->tone * 10000, h->peak * 10000, h->hud * 10000, hdr_scene_white(),
-                h->black * 10000, h->saturation * 100);
+                        "HUD %.0f nits, paper white %.0f nits, black %.3f nits, saturation %.0f %%, shadows +%.2f%s\n",
+                headroom, h->cap * 10000, h->tone * 10000, h->peak * 10000, h->hud * 10000, hdr_shown_off() ? HDR_REFERENCE_WHITE : hdr_scene_white(),
+                h->black * 10000, h->saturation * 100, h->shadows, hdr_shown_off() ? "; HDR turned off in the menu" : "");
     }
     return YES;
 }

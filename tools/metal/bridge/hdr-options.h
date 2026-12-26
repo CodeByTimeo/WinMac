@@ -19,6 +19,8 @@ enum hdr_option_id {
     HDR_SATURATION,  // in per cent; 100: as it is
     HDR_PRESET,      // 0 none, 1 xdr, 2 oled, 3 hdr400: what the others are where nothing else is asked
     HDR_SPLIT,       // 1: the left half of the picture stays as the title made it
+    HDR_SHADOWS,     // how much the darkest parts are lifted, 0 to 4; 0: as they are
+    HDR_OUTPUT,      // 1: HDR10 output; 0 while it is on: the picture held to what an SDR one has (hdr_shown_off)
     HDR_OPTIONS
 };
 
@@ -34,6 +36,8 @@ static const struct { const char *name; float least, most, unset; } hdr_options[
     [HDR_SATURATION] = { "WINMAC_HDR_SATURATION", 0, 200, 100 },
     [HDR_PRESET] = { "WINMAC_HDR_PRESET", 0, 3, 0 },
     [HDR_SPLIT] = { "WINMAC_HDR_SPLIT", 0, 1, 0 },
+    [HDR_SHADOWS] = { "WINMAC_HDR_SHADOWS", 0, 4, 0 },
+    [HDR_OUTPUT] = { "WINMAC_HDR", 0, 1, 0 },
 };
 
 // The number `text` asks for option `o`. NAN: none, or not one.
@@ -72,6 +76,19 @@ static float hdr_preset(int p, enum hdr_option_id o)
 // What the settings menu asks while the title runs, in thousandths and one more; 0: nothing, as the environment says.
 static _Atomic uint32_t hdr_menu[HDR_OPTIONS];
 
+// Whether HDR10 output is asked for: by the settings menu, else by `WINMAC_HDR` (any value but 0). The title takes HDR or SDR
+// once, when its graphics start, so hdr_headroom asks this once.
+static int hdr_asked(void)
+{
+    uint32_t menu = atomic_load_explicit(&hdr_menu[HDR_OUTPUT], memory_order_relaxed);
+    const char *e = getenv("WINMAC_HDR");
+    return menu ? menu > 1 : e && strcmp(e, "0");
+}
+
+// The menu turned HDR off in a title that started with it. The title goes on drawing HDR10, so the present pass brings its
+// white to SDR white and rolls off what is over it. The next start is in the title's own SDR.
+static int hdr_shown_off(void) { return atomic_load_explicit(&hdr_menu[HDR_OUTPUT], memory_order_relaxed) == 1; }
+
 // Option `o` as it stands now.
 static float hdr_option(enum hdr_option_id o)
 {
@@ -97,7 +114,7 @@ static float hdr_scene_white(void) { return hdr_option(HDR_WHITE) > 0 ? hdr_opti
 static float hdr_hud_factor(void)
 {
     float nits = hdr_option(HDR_HUD);
-    return nits > 0 ? fminf(nits / hdr_scene_white(), 1.0f) : 1.0f;
+    return nits > 0 && !hdr_shown_off() ? fminf(nits / hdr_scene_white(), 1.0f) : 1.0f;
 }
 
 // The present pass's constants, as HdrPicture in hdr-picture.h; light in units of 10000 nits.
@@ -110,6 +127,7 @@ struct hdr_picture {
     float saturation; // 1: as it is
     float split;      // 1: the left half as it is
     float hud;        // the white of a HUD plane of its own, in place of WINMAC_HDR_PAPER_WHITE; 0: that
+    float shadows;    // light far under 2 % of SDR white is shown at up to 1 + this many times
 };
 
 // `headroom`: what the screen shows now over SDR white, 0 while it is not known. `white`: the nits SDR white counts as.
@@ -117,6 +135,14 @@ struct hdr_picture {
 static int hdr_picture_now(struct hdr_picture *h, float headroom, float white, float title_peak)
 {
     memset(h, 0, sizeof(*h));
+    h->shadows = hdr_option(HDR_SHADOWS);
+    if (hdr_shown_off()) {
+        h->gain = white / hdr_option(HDR_TITLE_WHITE);
+        h->tone = fmaxf(title_peak, 1000.0f) * h->gain / 10000.0f;
+        h->cap = h->peak = white / 10000.0f;
+        h->saturation = 1;
+        return 1;
+    }
     float peak = headroom >= 1 ? headroom * white : 0;
     float set = hdr_option(HDR_PEAK);
     if (set > 0) peak = peak > 0 ? fminf(peak, set) : set;
@@ -131,7 +157,7 @@ static int hdr_picture_now(struct hdr_picture *h, float headroom, float white, f
     h->saturation = hdr_option(HDR_SATURATION) / 100.0f;
     h->hud = hdr_option(HDR_HUD) / 10000.0f;
     h->split = hdr_option(HDR_SPLIT);
-    return hdr_option(HDR_CAP) != 0 || hdr_option(HDR_TONE) != 0 || set > 0 || h->gain != 1 || h->black > 0 || h->saturation != 1
+    return hdr_option(HDR_CAP) != 0 || hdr_option(HDR_TONE) != 0 || set > 0 || h->gain != 1 || h->black > 0 || h->saturation != 1 || h->shadows > 0
         || (h->split > 0 && h->hud > 0);
 }
 
