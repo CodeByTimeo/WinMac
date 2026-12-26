@@ -384,6 +384,12 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # With hardware rays the top-level structures are updated where they stand, 12 times in a row at most, in place of
   # being built each frame. Measured on Apple family 10 (M5 Pro) only.
   if [ "$fg_family" = 1010 ] && [ "${WINMAC_METAL_RT:-}" = only ]; then d WINMAC_METAL_RT_TOP_REFIT 12; fi
+  # M3/M4: more refits in a row, but rebuild once enough new instances came in. 1.3 ms less GPU time standing still on an
+  # M3 Max, the only one measured (family 9).
+  if [ "$fg_family" = 1009 ] && [ "${WINMAC_METAL_RT:-}" = only ]; then
+    d WINMAC_METAL_RT_TOP_REFIT 120
+    d WINMAC_METAL_RT_TOP_REFIT_NEW 64
+  fi
   d WINMAC_METAL_REFLECTION_OPT 1
   d WINMAC_SHADOW_26 1
   # Metal 4: command queue with inline MetalFX, exact-box blit coalescing, Metal 4 pipeline compiler (families 7 and 8

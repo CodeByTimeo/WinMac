@@ -817,6 +817,11 @@ fn top_refits() -> u32 {
     if test_switch(16) { 4 } else { crate::mac_switches::metal_rt_top_refit() }
 }
 
+/// New instances reuse old slots, which slows the rays until the next full build. Rebuild when that adds up to `limit`.
+fn needs_rebuild(debt: u32, limit: u32) -> bool {
+    limit > 0 && debt >= limit
+}
+
 /// The places the top level at `dest` is built with for `n` instances under [`top_refits`]: some room, so that a few more or
 /// fewer keep the count, which a refit may not change, and the room it stands with while that fits.
 fn top_room(dest: u64, n: usize) -> usize {
@@ -837,6 +842,9 @@ pub(crate) struct Places {
     now: Vec<[f32; 3]>,
     /// The places nobody has.
     free: Vec<u32>,
+    /// New instances since the last full build, and that count summed over every refit since.
+    added: u32,
+    debt: u32,
 }
 
 type Placed3 = (u64, [f32; 3], u32);
@@ -871,9 +879,12 @@ fn lay_out(then: Option<(&Places, u32)>, instances: &[[u32; 16]], room: usize) -
         Some((then, _)) if then.now.len() != room => 1,
         None => 1,
         // (By size, so that the large ones, built in one frame when the title jumps, are not due in one frame again.)
-        Some((_, refits)) if refits >= top_refits() + (room as u32 >> 9) % 4 => 3,
+        Some((then, refits)) if refits >= top_refits() + (room as u32 >> 9) % 4 || needs_rebuild(then.debt, crate::mac_switches::metal_rt_top_refit_new()) => 3,
         Some((then, refits)) => match keep_places(then, &mut list, room) {
-            Some((now, free)) => return (Places { list, now, free }, Ok(refits + 1)),
+            Some((now, free, new)) => {
+                let added = then.added.saturating_add(new);
+                return (Places { list, now, free, added, debt: then.debt.saturating_add(added) }, Ok(refits + 1));
+            }
             None => 2,
         },
     };
@@ -887,7 +898,42 @@ fn lay_out(then: Option<(&Places, u32)>, instances: &[[u32; 16]], room: usize) -
     for k in n..room {
         now.push(if n > 0 { now[(k - n) * n / (room - n)] } else { [0.0; 3] });
     }
-    (Places { list, now, free: (n as u32..room as u32).collect() }, Err(why))
+    (Places { list, now, free: (n as u32..room as u32).collect(), added: 0, debt: 0 }, Err(why))
+}
+
+#[cfg(test)]
+mod places_tests {
+    use super::*;
+
+    fn at(level: u32, x: f32) -> [u32; 16] {
+        let mut d = [0u32; 16];
+        (d[0], d[5], d[10], d[3]) = (1f32.to_bits(), 1f32.to_bits(), 1f32.to_bits(), x.to_bits());
+        (d[12], d[14]) = (0xFF << 24, level);
+        d
+    }
+
+    #[test]
+    fn moving_is_free_but_new_instances_count() {
+        let mut list: Vec<_> = (0..40).map(|i| at(0x1000 + i, 20.0 * i as f32)).collect();
+        let (p, how) = lay_out(None, &list, 64);
+        assert_eq!((how, p.added, p.debt), (Err(1), 0, 0));
+        // The switch is off in tests, so call keep_places directly.
+        for d in &mut list {
+            d[3] = (f32::from_bits(d[3]) + 0.4).to_bits();
+        }
+        let seen = |l: &[[u32; 16]]| l.iter().map(|d| (u64::from(d[14]), [f32::from_bits(d[3]), 0.0, 0.0], 0)).collect::<Vec<Placed3>>();
+        let mut moved = seen(&list);
+        assert_eq!(keep_places(&p, &mut moved, 64).map(|k| k.2), Some(0), "only moved");
+        list[7] = at(0x9000, 5.0);
+        let mut one = seen(&list);
+        assert_eq!(keep_places(&p, &mut one, 64).map(|k| k.2), Some(1), "one new instance");
+    }
+
+    #[test]
+    fn rebuilds_at_the_limit() {
+        assert!(!needs_rebuild(u32::MAX, 0), "0 is off");
+        assert!(!needs_rebuild(63, 64) && needs_rebuild(64, 64));
+    }
 }
 
 /// A hash for keys that are addresses and small numbers, made tens of thousands of times a frame.
@@ -947,8 +993,8 @@ impl<K: std::hash::Hash + Eq> Chains<K> {
     }
 }
 
-/// [`lay_out`] for a refit: fills in the places of `list`; every place's position now, and the free ones. None: too much is new.
-fn keep_places(then: &Places, list: &mut [Placed3], room: usize) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
+/// [`lay_out`] for a refit: fills in the places of `list`; every place's position now, the free ones, and how many are new. None: too much is new.
+fn keep_places(then: &Places, list: &mut [Placed3], room: usize) -> Option<(Vec<[f32; 3]>, Vec<u32>, u32)> {
     let old = &then.list;
     let had = |k: &usize| old[*k].2 != NONE;
     // Positions are the camera's: all that stands still moves by the same each frame. That is the middle of how far those
@@ -1000,7 +1046,8 @@ fn keep_places(then: &Places, list: &mut [Placed3], room: usize) -> Option<(Vec<
     }
     let mut free = then.free.clone();
     free.extend((0..old.len()).filter(|k| had(k) && !taken[*k]).map(|k| old[k].2));
-    TOP_REFITS[4].fetch_add(new.len() as u64, Ordering::Relaxed);
+    let added = new.len() as u32;
+    TOP_REFITS[4].fetch_add(u64::from(added), Ordering::Relaxed);
     for i in new {
         let near = (0..free.len()).min_by(|&a, &b| apart(&now[free[a] as usize], &list[i].1).total_cmp(&apart(&now[free[b] as usize], &list[i].1)))?;
         list[i].2 = free.swap_remove(near);
@@ -1008,7 +1055,7 @@ fn keep_places(then: &Places, list: &mut [Placed3], room: usize) -> Option<(Vec<
     for e in list.iter().filter(|e| e.2 != NONE) {
         now[e.2 as usize] = e.1;
     }
-    Some((now, free))
+    Some((now, free, added))
 }
 
 /// The title's index of an instance, 16 bits, goes into the top bytes of its ID and its contribution, both 24 bits:
