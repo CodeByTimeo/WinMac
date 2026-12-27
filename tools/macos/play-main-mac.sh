@@ -342,6 +342,12 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # work 40,000 times on Apple family 10 (M5 Pro): locks 27 times over 50 ms, 362 at most; atomics never over 7, the
   # same picture. Families 7 and 8 keep the locks, and family 9 does again (next paragraph). 0 turns it off.
   if [ "${fg_family:-0}" -ge 1010 ] 2> /dev/null; then d WINMAC_NATIVE_ATOMICS 1; fi
+  # The sun's shadow for every pixel, by the title's own programs for it: edges in the sun lose their teeth. On the M5
+  # only: 0.3 to 0.9 ms a frame on a sunny deck, no cost seen in a busy street (24 GB M5 Pro, 27 Dec 2026). An M6
+  # reports family 10 as well and is not measured. Elsewhere it comes with WINMAC_PRO_LOOK=1. 0 turns it off.
+  case "$fg_family $(sysctl -n machdep.cpu.brand_string 2> /dev/null)" in
+    "1010 Apple M5"*) d WINMAC_FULL_SUN_SHADOWS 1 ;;
+  esac
   # Apple family 9 (M3, M4) goes back to what v0.1.15 had for three switches measured on family 10 only. With v0.1.16's
   # values the Metal 4 queue reported GPU hangs there (iogpu=3) and whole Macs froze (#663: M3 Pro, M4 Pro; #241: M4 Max).
   # On the M4 Max the same save gave 29 GPU errors in 2.8 minutes with alias visibility on and none in 3.2 with it off,

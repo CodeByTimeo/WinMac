@@ -6,8 +6,8 @@
 //! gets teeth, a row lit and a row dark, and soft shadows get dots. The title has each of these programs a second time
 //! for every pixel, with the same inputs and the same list of tiles. With this on a tile's program is that one.
 //!
-//! `1` turns it on, `0` off; unset, it is on with `WINMAC_PRO_LOOK=1` ([`crate::pro_look`]). The programs do not change,
-//! so nothing is compiled again. Measured on Apple family 10 (M5) only. Metal path (`WINMAC_GPU=metal`).
+//! `1` turns it on, `0` off; the launcher sets `1` on an M5. Unset, it is on with `WINMAC_PRO_LOOK=1` ([`crate::pro_look`]).
+//! The programs do not change, so nothing is compiled again. Measured on Apple family 10 (M5) only. Metal path (`WINMAC_GPU=metal`).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
