@@ -1297,6 +1297,11 @@ pub(crate) fn shader_clean() -> u32 {
             Ok("2") => passes |= winmac_shader::emit::clean::OWN_LIGHTS | winmac_shader::emit::clean::OWN_LIGHTS_ALL,
             _ => {}
         }
+        // `WINMAC_SHADER_BITS=1` (off unless set): integers whose bits nothing reads are not worked out, and checks that
+        // always come out the same go. Exact.
+        if std::env::var("WINMAC_SHADER_BITS").is_ok_and(|v| v.trim() == "1") {
+            passes |= winmac_shader::emit::clean::BITS;
+        }
         if passes != 0 {
             tracing::info!(passes, "WINMAC_SHADER_CLEAN=1: translated modules get the clean-up passes");
         }

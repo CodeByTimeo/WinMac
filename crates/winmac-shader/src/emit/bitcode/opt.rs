@@ -49,6 +49,7 @@
 
 use std::collections::HashMap;
 
+mod bits;
 #[cfg(test)]
 pub(crate) mod check;
 #[cfg(test)]
@@ -89,8 +90,11 @@ pub const MEET: u32 = 128;
 pub const OWN_LIGHTS: u32 = 1 << 24;
 /// With [`OWN_LIGHTS`]: also the loops that do not test the lane's own bit (`WINMAC_OWN_LIGHTS=2`).
 pub const OWN_LIGHTS_ALL: u32 = 1 << 25;
+/// Integers whose bits nothing reads, and checks the ranges of values settle ([`bits`]). Only where asked for
+/// (`WINMAC_SHADER_BITS=1`).
+pub const BITS: u32 = 1 << 26;
 /// Passes with a switch of their own, not part of [`ALL`].
-pub const ASKED: u32 = OWN_LIGHTS | OWN_LIGHTS_ALL;
+pub const ASKED: u32 = OWN_LIGHTS | OWN_LIGHTS_ALL | BITS;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | TABLES | NEED | MEET | ASKED;
 /// The passes a program gets when none are named: every pass but [`TABLES`], which measured no gain (Apple
@@ -244,6 +248,22 @@ impl Module {
         self.clean(passes);
         if passes & OWN_LIGHTS != 0 && self.own_lights(passes & OWN_LIGHTS_ALL != 0) != 0 {
             self.clean(passes);
+        }
+        if passes & BITS != 0 {
+            // A check settled takes code away, and with it readers of bits.
+            for _ in 0..3 {
+                let settled = self.settle_ranges();
+                if settled {
+                    self.clean(passes);
+                }
+                let dropped = self.drop_unread_bits();
+                if dropped {
+                    self.clean(passes);
+                }
+                if !settled && !dropped {
+                    break;
+                }
+            }
         }
     }
 

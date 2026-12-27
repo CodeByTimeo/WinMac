@@ -1167,6 +1167,8 @@ pub mod clean {
     pub const OWN_LIGHTS: u32 = super::bitcode::opt::OWN_LIGHTS;
     /// With it: also where the title does not test the lane's own bit.
     pub const OWN_LIGHTS_ALL: u32 = super::bitcode::opt::OWN_LIGHTS_ALL;
+    /// Integers whose bits nothing reads go, and checks the ranges of values settle.
+    pub const BITS: u32 = super::bitcode::opt::BITS;
     /// Every pass.
     pub const ALL: u32 = super::bitcode::opt::ALL;
 }
