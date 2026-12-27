@@ -900,6 +900,9 @@ pub fn run(
     }
     crate::hooks::first_person(image.base());
     crate::hooks::aim_vignette(image.base());
+    // `WINMAC_EFFECTS_AT_SOURCE=1`: effects the player leaves out are left out by the title itself.
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { crate::effects_at_source::install(image.base()) };
     crate::hooks::title_settings(image.base());
     crate::gi_ultra::install(image.base(), image.info().size_of_image as usize);
     // `WINMAC_CULL_AREA_FIX=1`: the far corners of the title's full-detail area in double precision.
