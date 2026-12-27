@@ -640,6 +640,7 @@ fn metal_prebuilt_tag() -> String {
         "WINMAC_CONSERVATIVE_HIZ",
         "WINMAC_MAKEUP_FIX",
         "WINMAC_CUBE_ARRAYS",
+        "WINMAC_KEEP_LEGACY_ZERO",
         "WINMAC_CONSERVATIVE_GRID",
         "WINMAC_CONSERVATIVE_GRID_LAYERS",
     ] {
