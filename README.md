@@ -365,6 +365,14 @@ What it costs: nothing measurable on an M3 Max (24.1 fps with it, 21 to 26 fps w
 
 For testing at 1920×1080 with balanced scaling, `WINMAC_FRAME_BUDGET=adaptive` lets the title change the internal size after sustained GPU load. Output and lighting stay the same. The smaller image is softer, and each switch stutters for about a quarter of a second while the title rebuilds targets. This experiment is off by default. Remove the variable to return to fixed scaling or use `WINMAC_FRAME_BUDGET=observe` for timing alone. See the [measurements and limitations](docs/metal-frame-budget.md).
 
+### Thrown out of the water at Kelly River (#468)
+
+**Applies to:** reported on Apple family 10 (M5 Pro). Copy-back tested on M4 Max (family 9) only; not verified in the game.
+
+If the log says `Swizzle(27)` cannot be tiled for `256x256 f41 (R32_FLOAT)`, try `WINMAC_WATER_XOR=1` in front of the launcher. It copies another 256 KiB per matching texture back from the GPU for the CPU to read. The frame-rate cost is not measured. Leave it unset for the old behaviour.
+
+This tests water physics, not speckles or black squares. It applies to both Metal and D3D12. If you override `WINMAC_TEXTURE_BACK`, keep `256x256f41` in the list.
+
 ### Black squares on water, or nearby foliage popping in and out
 
 **Applies to:** measured on Apple family 10 (M5 Pro, 24 GB) only; other families are not tested.
