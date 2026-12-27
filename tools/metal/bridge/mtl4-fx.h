@@ -85,9 +85,11 @@ static void present_in_turn(id<MTLSharedEvent> ev, u64 value, int limit_s, void 
 }
 
 static void fg_flow_release(void);
+static void fg_overlay_release(void);
 static void mtl4_fg_project_release(void)
 {
     fg_flow_release();
+    fg_overlay_release();
     if (mtl4_proj_res_map) { defer_unresident(mtl4_proj_res_map); mtl4_proj_res_map = nil; }
     if (mtl4_proj_res_cam) { defer_unresident(mtl4_proj_res_cam); mtl4_proj_res_cam = nil; }
     if (mtl4_proj_res_d) { defer_unresident(mtl4_proj_res_d); mtl4_proj_res_d = nil; }
@@ -590,6 +592,7 @@ static int fg_pass_capture_mtl4(
 
 #include "fg-settle.h"
 #include "fg-scene.h"
+#include "fg-overlay.h"
 #include "hdr-picture.h"
 #include "hdr-hud.h"
 
@@ -624,11 +627,12 @@ static BOOL fg_project_encode_mtl4(
         && fg_project_previous.outW == outW && fg_project_previous.outH == outH
         && fg_project_previous.reverse == (uint32_t)reverse && fg_project_previous.sx == sx
         && fg_project_previous.sy == sy;
+    const BOOL need_past = !settle || !layered;
     float focal = 0.5f * h / tanf(fov * (float)(M_PI / 360.0));
-    if (fabsf(focal - fg_project_previous.f) > 0.05f * focal || (!settle && fg_project_no_depth)) valid = NO;
+    if (fabsf(focal - fg_project_previous.f) > 0.05f * focal || (need_past && fg_project_no_depth)) valid = NO;
     FGProjectParams args = {
         (uint32_t)w, (uint32_t)h, (uint32_t)outW, (uint32_t)outH,
-        sx, sy, (uint32_t)reverse, (valid ? 1u : 0u) | (settle ? 2u : 0u),
+        sx, sy, (uint32_t)reverse, (valid ? 1u : 0u) | (need_past ? 0u : 2u),
         focal, 1.0f / focal, (float)(outW * h) / (float)(outH * w), 0
     };
 
@@ -641,7 +645,7 @@ static BOOL fg_project_encode_mtl4(
                   visibilityOptions:MTL4VisibilityOptionDevice | MTL4VisibilityOptionResourceAlias];
         mtl4_need_queue_bar = 0;
     }
-    [ce fillBuffer:fg_project_map range:NSMakeRange(0, w * h * (settle ? 4 : 8)) value:0];
+    [ce fillBuffer:fg_project_map range:NSMakeRange(0, w * h * (need_past ? 8 : 4)) value:0];
     [ce barrierAfterEncoderStages:MTLStageBlit beforeEncoderStages:MTLStageDispatch
                 visibilityOptions:MTL4VisibilityOptionDevice];
     [ce setArgumentTable:at_c];
@@ -675,7 +679,7 @@ static BOOL fg_project_encode_mtl4(
         };
         void (^const beside[FG_BESIDE])(void) = { camera, land, around };
         const float to[2] = { sx, sy };
-        fg_flow_encode(ce, at_c, current, previous, mv, mtl4_pres_push(ubuf, uused, to, sizeof(to), fg_retain, NULL), beside);
+        fg_flow_encode(ce, at_c, current, previous, mv, mtl4_pres_push(ubuf, uused, to, sizeof(to), fg_retain, NULL), layered, beside);
         bind();
         [at_c setAddress:fg_flow_around.gpuAddress atIndex:0];
     } else {
@@ -700,14 +704,14 @@ static BOOL fg_project_encode_mtl4(
         [at_c setTexture:(layered ? fg_scene_cover : ui).gpuResourceID atIndex:8];
         if (layered && fg_retain) [fg_retain addObject:fg_scene_cover];
     }
-    [ce setComputePipelineState:settle ? fg_settle_pso : fg_synthesize_pso];
+    [ce setComputePipelineState:settle ? (layered ? fg_settle_layered_pso : fg_settle_pso) : fg_synthesize_pso];
     [at_c setTexture:ui.gpuResourceID atIndex:4];
     [at_c setTexture:dst.gpuResourceID atIndex:5];
     // (upright groups for the settle step: 8 x 4 pixels that run together go the same way more often than 16 x 2)
     [ce dispatchThreads:MTLSizeMake(outW, outH, 1) threadsPerThreadgroup:settle ? MTLSizeMake(8, 16, 1) : shape];
     [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageBlit
                 visibilityOptions:MTL4VisibilityOptionDevice];
-    fg_project_no_depth = settle && fg_settle_mode() == 1;
+    fg_project_no_depth = !need_past && fg_settle_mode() == 1;
     if (!fg_project_no_depth) [ce copyFromTexture:depth toTexture:fg_project_depth];
     [ce copyFromTexture:mv toTexture:fg_project_motion];
     [ce updateFence:mtl4_fence afterEncoderStages:(MTLStageBlit | MTLStageDispatch)];
@@ -791,6 +795,7 @@ static BOOL present_mtl4_body_impl(
     int disp_ip_slot = -1;
     id<MTLTexture> disp_cur_c = nil;
     id<MTLTexture> disp_out_c = nil;
+    id<MTLTexture> made_overlay = nil, real_overlay = nil;
     id<MTLTexture> disp_prev_c = nil;
     id<MTLTexture> disp_depth_tex = nil;
     id<MTLTexture> disp_motion_tex = nil;
@@ -1067,8 +1072,9 @@ static BOOL present_mtl4_body_impl(
                                 }
                                 static dispatch_once_t m4_settle_notice;
                                 dispatch_once(&m4_settle_notice, ^{
-                                    fprintf(stderr, "winmac_metal: FG settle active (mtl4, %lux%lu to %lux%lu%s)\n", (unsigned long)in_w, (unsigned long)in_h,
-                                            (unsigned long)out_w, (unsigned long)out_h, fg_settle_mode() == 2 ? ", swapped every 8 s" : "");
+                                    fprintf(stderr, "winmac_metal: FG settle active (mtl4, %lux%lu to %lux%lu%s, shadow and silhouette checks, continuous edges%s)\n",
+                                            (unsigned long)in_w, (unsigned long)in_h, (unsigned long)out_w, (unsigned long)out_h,
+                                            fg_settle_mode() == 2 ? ", swapped every 8 s" : "", layered ? "" : ", contact shadows, unified borders");
                                 });
                             } else if (!fg_was_projected) {
                                 static dispatch_once_t m4_proj_notice;
@@ -1077,6 +1083,10 @@ static BOOL present_mtl4_body_impl(
                                             (unsigned long)in_w, (unsigned long)in_h,
                                             (unsigned long)out_w, (unsigned long)out_h);
                                 });
+                            }
+                            if (projected && settle && separate && !split) {
+                                made_overlay = fg_overlay_encode(cb_fg4, OBJ(a->overlay), frame_id, fg_retain);
+                                if (made_overlay) real_overlay = fg_overlay_prev;
                             }
                             if (fg_gth) {
                                 [cb_fg4 writeTimestampIntoHeap:(id<MTL4CounterHeap>)fg_gth atIndex:1];
@@ -1244,6 +1254,8 @@ static BOOL present_mtl4_body_impl(
         }
     }
 
+    if (!made_overlay) fg_overlay_frame = 0;
+
     // Stage 2: cross-queue handoff from q4 (render + FG compute) to dq4 (display queue).
     u64 handoff_val = ++mtl4_xval;
     [q4 signalEvent:mtl4_xev value:handoff_val];
@@ -1343,7 +1355,7 @@ static BOOL present_mtl4_body_impl(
         [at_f setTexture:(iscaled ?: disp_out_c).gpuResourceID atIndex:0];
         [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (a->overlay && overlay_pipeline) {
-            id<MTLTexture> ov = OBJ(a->overlay);
+            id<MTLTexture> ov = made_overlay ?: OBJ(a->overlay);
             if (ov) [disp_i_retain addObject:ov];
             [ienc setRenderPipelineState:over_pipe];
             [at_f setTexture:ov.gpuResourceID atIndex:0];
@@ -1497,7 +1509,7 @@ static BOOL present_mtl4_body_impl(
         [at_f setTexture:(scaled ?: plane).gpuResourceID atIndex:0];
         [renc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (a->overlay && overlay_pipeline) {
-            id<MTLTexture> ov = OBJ(a->overlay);
+            id<MTLTexture> ov = real_overlay ?: OBJ(a->overlay);
             if (ov) [real_retain addObject:ov];
             [renc setRenderPipelineState:over_pipe];
             [at_f setTexture:ov.gpuResourceID atIndex:0];
