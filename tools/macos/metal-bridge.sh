@@ -3124,6 +3124,7 @@ struct release_args { u64 handle; };
 #include "pass-reuse.h"
 #include "release-kind.h"
 #include "direct-textures.h"
+#include "pipeline-stats.h"
 // Bumped whenever a heap-backed texture is released or a texture heap is
 // pruned, invalidating cached "heap too full" hints in `alloc_private_texture`.
 static _Atomic u64 tex_heap_free_gen = 1;
@@ -3135,6 +3136,7 @@ static NTSTATUS release_handle(void *p)
     struct release_args *a = p;
     if (view_pool_release(a->handle)) return 0;
     conc_drop(a->handle);
+    (void)ps_take(a->handle);
     shadowRelease(a->handle);
     pass_reuse_release(a->handle);
     @autoreleasepool {
@@ -3896,8 +3898,11 @@ static NTSTATUS make_pipeline(void *p)
             u64 h = 1469598103934665603ull;
             for (u64 i = 0; i < a->len; i++) h = (h ^ ((const unsigned char *)(uintptr_t)a->dxil)[i]) * 1099511628211ull;
             if (blur) shadowPrepare(device, a->handle, h);
-            if (getenv("WINMAC_METAL_GPU_TIMES"))
+            if (getenv("WINMAC_METAL_GPU_TIMES")) {
                 fprintf(stderr, "winmac_metal: compute pipeline %#llx dxil %llu bytes fnv %016llx\n", a->handle, a->len, h);
+                // Not the program hair-exchange.h may have put in this one's place.
+                if (a->len != 281460 || !getenv("WINMAC_EXCHANGE_DXIL")) ps_keep(a->handle, h, function, tx, ty, tz);
+            }
             char hex[17];
             snprintf(hex, sizeof hex, "%016llx", h);
             if (conc_list && strcasestr(conc_list, hex) && conc_n < 64) {
@@ -6106,6 +6111,7 @@ static void gt_account_timestamps(const uint64_t *t, const struct gt_rec *rec, i
                 fprintf(stderr, "winmac_metal:   by pipeline %#llx: %.*f ms in %llu encoders (%llu with other pipelines too), %llu dispatches, first %ux%ux%u groups of %ux%ux%u\n",
                         gt.pp[best].pipe, gt_rows == 40 ? 0 : 1, gt.pp[best].ms, gt.pp[best].enc, gt.pp[best].mixed, gt.pp[best].calls,
                         gt.pp[best].gx, gt.pp[best].gy, gt.pp[best].gz, gt.pp[best].tx, gt.pp[best].ty, gt.pp[best].tz);
+                if (shown < ps_programs()) ps_wanted(gt.pp[best].pipe);
                 gt.pp[best].ms = 0;
             }
         }
