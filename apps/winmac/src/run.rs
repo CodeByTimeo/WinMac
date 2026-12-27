@@ -192,9 +192,18 @@ pub fn run(
     winmac_hle::runtime::set_image_path(image.base(), exe);
     // Driving keys and direct mouse look (supported build only). No title thread runs yet.
     let xbox = winmac_hle::modules::gameinput::xbox_layout();
-    if !xbox {
+    let scene = winmac_loader::scene::wanted() && winmac_gpu::wine_darwin();
+    if !xbox || scene {
         // SAFETY: `image` is the mapped title.
         unsafe { winmac_hle::modules::title_controls::install(image.base()) };
+    }
+    // A benchmark scene (`WINMAC_BENCHMARK=1` with `WINMAC_SCENE=<file>`; docs/scenes.md). Off unless asked for.
+    if scene {
+        // SAFETY: the image is mapped and no title thread runs yet.
+        match unsafe { winmac_loader::scene::install(image.base(), image.info()) } {
+            Ok(scene) => println!("benchmark      on: scene {} version {}, {} s", scene.id, scene.version, scene.seconds),
+            Err(why) => println!("benchmark      not applied: {why}"),
+        }
     }
     // mac, diagnostics: every thread's stack while a frame is overdue
     // (`WINMAC_METAL_HITCH_STACKS` with `WINMAC_METAL_HITCH_MS`; off unless set).
@@ -322,21 +331,6 @@ pub fn run(
         };
         winmac_gpu::heap_reports::hooked(image.base(), size, done, wanted);
     }
-    // macOS port: a way out of a title lookup that can loop forever
-    // (winmac_loader::probe_guard); off unless asked for.
-    let guard_lookup = std::env::var("WINMAC_GUARD_LOOKUP").as_deref() == Ok("1");
-    if guard_lookup {
-        match crate::tables::probe_guard(None) {
-            Ok((table, origin)) => match winmac_loader::probe_guard::patch(image.base() as u64, &table) {
-                Ok(()) => println!(
-                    "lookup guard   on: the lookup whose probe loop ends at +{:#x} gives up when its key is absent ({origin})",
-                    table.site.0
-                ),
-                Err(why) => println!("lookup guard   not applied: {why} ({origin})"),
-            },
-            Err(why) => println!("lookup guard   not applied: {why}"),
-        }
-    }
     // macOS port: the title's time budget for placing map pieces, made
     // larger (winmac_loader::map_budget); off unless asked for.
     if let Some(k) = winmac_loader::map_budget::wanted(std::env::var(winmac_loader::map_budget::SWITCH).ok().as_deref())
@@ -445,6 +439,8 @@ pub fn run(
     let output_env = std::env::var(winmac_loader::resolution::SWITCH).ok();
     let series_s = matches!(console, Console::SeriesS);
     let mut output_size: Option<(u32, u32)> = None;
+    // The ultrawide and 16:10 patches are in, at a size they change the upscaler for.
+    let mut over_ultrawide = false;
     if let Some(asked) = output_env {
         let standard = if ultrawide_env {
             None
@@ -464,6 +460,7 @@ pub fn run(
                     if winmac_loader::virtual_ui::wanted(
                         std::env::var(winmac_loader::virtual_ui::SWITCH).ok().as_deref(),
                         (w, h),
+                        !series_s,
                     ) {
                         match crate::tables::virtual_ui(None) {
                             Ok((vui_table, vui_origin)) => {
@@ -492,6 +489,7 @@ pub fn run(
             ) {
                 Ok(applied) => {
                     output_size = Some((w, h));
+                    over_ultrawide = (w, h) != (1920, 1080);
                     println!(
                         "resolution     on: the title's output is {w}x{h} via ultrawide/16:10 ({} patches, {})",
                         applied.patch_count,
@@ -516,12 +514,15 @@ pub fn run(
             Some(title_dir.to_path_buf()),
             None,
         ) {
-            Ok(applied) => println!(
-                "ultrawide      on: {:?} ({} patches, {})",
-                applied.res,
-                applied.patch_count,
-                applied.ini.display()
-            ),
+            Ok(applied) => {
+                over_ultrawide = applied.res.is_some_and(|res| res != (1920, 1080));
+                println!(
+                    "ultrawide      on: {:?} ({} patches, {})",
+                    applied.res,
+                    applied.patch_count,
+                    applied.ini.display()
+                )
+            }
             Err(why) => println!("ultrawide      not applied: {why}"),
         }
     }
@@ -531,8 +532,11 @@ pub fn run(
     if let Ok(asked) = std::env::var(winmac_loader::upscaler::UPSCALER_SWITCH) {
         match winmac_loader::upscaler::wanted_upscaler(&asked) {
             Ok(kind) => match crate::tables::upscaler(None) {
-                Ok((table, origin)) => match winmac_loader::upscaler::patch_upscaler(image.base() as u64, kind, &table)
-                {
+                Ok((table, origin)) => match winmac_loader::upscaler::patch_upscaler(
+                    image.base() as u64,
+                    kind,
+                    &if over_ultrawide { winmac_loader::upscaler::over_ultrawide(table) } else { table },
+                ) {
                     Ok(()) => {
                         forced_upscaler_kind = Some(kind);
                         let label = if kind == 7 { "FidelityFX" } else { "title's own" };
@@ -618,9 +622,11 @@ pub fn run(
             }
         }
     }
-    if (forced_upscaler_kind.is_some() || custom_render_scale) && output_size.is_none() {
+    if (forced_upscaler_kind.is_some() || custom_render_scale) && (output_size.is_none() || over_ultrawide) {
         match crate::tables::resolution(None) {
             Ok((res_table, origin)) => {
+                let res_table =
+                    if over_ultrawide { winmac_loader::resolution::over_ultrawide(res_table) } else { res_table };
                 if let Err(why) = winmac_loader::resolution::patch_divide_guard(image.base() as u64, &res_table) {
                     println!("divide guard   not applied: {why} ({origin})");
                 }
@@ -798,15 +804,35 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(0);
     }
-    // The supported build's range allocator and rain height range races
-    // (`WINMAC_RANGE_FIX`, `WINMAC_RAIN_RANGE_FIX`), plus opt-in dynamic
-    // weather progression (`WINMAC_WEATHER_FIX=1`) and free-roam rain
-    // (`WINMAC_RAIN_FIX=1`).
+    // Two races in the title's own code (`WINMAC_RANGE_FIX`, `WINMAC_RAIN_RANGE_FIX`; on unless `0`).
     // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { crate::title_fixes::install(image.base()) };
-    // Opt-in supported-build instance handle-table guard & lookup fix (`WINMAC_HANDLE_FIX=1`).
+    unsafe {
+        crate::slot_lock::install(image.base(), image.info().size_of_image as usize);
+        crate::rain_volume::install(image.base(), image.info().size_of_image as usize);
+    }
+    // Four rewrites of hot title code (`WINMAC_HOT_CODE`).
     // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { crate::handle_table::install(image.base()) };
+    unsafe { winmac_loader::hot_code::install(image.base(), image.info().size_of_image as usize) };
+    // The title's sound output stays open over a short stall (`WINMAC_AUDIO_PATIENCE_MS`).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { winmac_hle::modules::audio::patience::install(image.base(), image.info().size_of_image as usize) };
+    // The title's instance table is not emptied under its readers (`WINMAC_HANDLE_FIX=1`), and a lookup in it ends.
+    // SAFETY: the mapped title image; no title thread runs yet.
+    let lookups_end = unsafe { crate::instance_table::install(image.base(), image.info().size_of_image as usize) };
+    // The small guard of the same lookup (`WINMAC_GUARD_LOOKUP=1`, winmac_loader::probe_guard) patches the same
+    // instructions: only where the fix above is off or could not be placed.
+    if !lookups_end && std::env::var("WINMAC_GUARD_LOOKUP").as_deref() == Ok("1") {
+        match crate::tables::probe_guard(None) {
+            Ok((table, origin)) => match winmac_loader::probe_guard::patch(image.base() as u64, &table) {
+                Ok(()) => println!(
+                    "lookup guard   on: the lookup whose probe loop ends at +{:#x} gives up when its key is absent ({origin})",
+                    table.site.0
+                ),
+                Err(why) => println!("lookup guard   not applied: {why} ({origin})"),
+            },
+            Err(why) => println!("lookup guard   not applied: {why}"),
+        }
+    }
     crate::weather::install(image.base());
     crate::rain::install(
         image.base(),
@@ -857,9 +883,8 @@ pub fn run(
     winmac_loader::report_crashes();
     winmac_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     winmac_hle::runtime::use_console_timers();
-    if guard_lookup {
-        winmac_loader::probe_guard::watch();
-    }
+    // Watches only where the small lookup guard was placed.
+    winmac_loader::probe_guard::watch();
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
     let late = LateDlls {

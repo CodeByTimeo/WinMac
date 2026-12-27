@@ -16,7 +16,7 @@ If you are on **macOS 27 or newer** and want WinMac's own runtime, GPU command t
 
 ## Quick start (guided setup)
 
-If you use `WinMac.app`, open **System → Native ARM64 Wine** for the guided checklist and one-click installer, then switch **Performance → Wine runtime** once installed.
+If you use `WinMac.app`, open **Setup → Native ARM64 Wine** for the guided checklist and one-click installer, then switch **Settings → Speed and memory → Wine runtime** once installed.
 
 From the command line, run the guided setup script from the top of the repository:
 
@@ -60,7 +60,7 @@ Whenever an Apple sign-in step is missing, the script stops with exact numbered 
 
 ## Playing and testing
 
-Launch with Native ARM64 Wine + ARM64EC + native Metal (MetalFX temporal or optional FSR 4 — `sh tools/macos/fsr4/install.sh` and `WinMac.app` **System → FSR 4 upscaler** automatically build `target/metal-arm64-fsr4` alongside the `x86_64` bridge):
+Launch with Native ARM64 Wine + ARM64EC + native Metal (MetalFX temporal or optional FSR 4 — `sh tools/macos/fsr4/install.sh` and `WinMac.app` **Setup → FSR 4 upscaler** automatically build `target/metal-arm64-fsr4` alongside the `x86_64` bridge):
 
 ```sh
 WINMAC_WINE_ARM64=1 tools/macos/repro-native.sh "/path/to/<title executable>.exe"
@@ -94,7 +94,7 @@ By default, WinMac stores its shader translation cache (`shaders/`), `early-pipe
   WINMAC_WINE_ARM64=1 WINMAC_PREWARM=recent \
     tools/macos/repro-native.sh "/path/to/<title executable>.exe"
   ```
-  This prepares matching recent pipelines and exits without starting the title. In `WinMac.app`, choose **Graphics → Prepare recent pipelines** for the same operation.
+  This prepares matching recent pipelines and exits without starting the title. In `WinMac.app`, choose **Settings → Speed and memory → Prepare recent** for the same operation.
 - **Live sharing across Rosetta and ARM64:** point `WINMAC_CACHE_DIR` at a shared folder **outside the repository** (WinMac's asset policy rejects cache paths inside the checkout; `winmac.sh` automatically converts POSIX paths to Wine `Z:\...` paths for `winmac.exe`, and `metal-bridge.sh` reads `Z:\...` natively), and point both runtimes at the same universal (`x86_64`+`arm64`) `WINMAC_MSC_LIB` to share `MTLBinaryArchive` batches too:
   ```sh
   WINMAC_WINE_ARM64=1 \
@@ -155,6 +155,7 @@ When staging GPTK 4.0 beta 4 manually (preserving Apple code signatures with `di
   - `ntdll-skip-host-mappings.patch`: skips host-mapped regions (e.g. Metal allocations) when scanning for free Wine VA space.
   - `coreaudio-event-timer.patch`: CoreAudio event-driven timer fix.
   - `coreaudio-follow-default-output.patch`, `coreaudio-underrun-cushion.patch`, `coreaudio-vanished-output.patch`: the three CoreAudio patches of `tools/macos/patches`, rebased onto Wine 12.0-rc1. The second counts render streams that run dry (`WINMAC_AUDIO_DIAG=1`) and gives `WINMAC_AUDIO_CUSHION_MS` its effect; without it the switch does nothing on ARM64 Wine.
+  - `coreaudio-z-timer-and-level.patch`: the timer thread of an event-driven stream on the real-time policy (`WINMAC_AUDIO_TIMER_RT=0` turns it off), and a tick left out when the buffer stays too full, so that crackling after an overload ends (`WINMAC_AUDIO_LEVEL=0`). Applied after the cushion patch, which it builds on.
   - `wine-ntdll-macos-arm64-x18-legacy.patch`: for a loader linked against a macOS SDK older than 13.0 (the fetched one). Wine leaves the per-thread x18 switch alone, since the system keeps x18 for such a process and the switch traps; the first 4 GB such a loader reserves as `__PAGEZERO` are handed back before the first mapping, which the system allows to a loader holding the cross-architecture entitlement; and the loader's own preload ranges are ignored. A loader built on SDK 13.0 or newer with the x86-64 layout is not affected.
   - `mmdevapi-spatial-stream-release.patch`: stops a spatial audio stream's audio client and timer thread as soon as the client releases the stream, even if spatial audio objects are released later.
   - `winemac-metal-functions.patch`: exports `macdrv_functions` so `winmac_metal.so` can attach `CAMetalLayer` to a Wine `HWND` without CrossOver, and detaches `data->client_view` so GDI flushes during fullscreen transitions do not hide the Metal view (`tools/macos/metal-bridge.sh` also auto-resizes and syncs the view on fullscreen enter/exit).

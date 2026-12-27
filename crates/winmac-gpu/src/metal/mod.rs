@@ -27,6 +27,12 @@ pub(crate) mod rt;
 pub(crate) mod stream;
 #[cfg(windows)]
 pub(crate) mod texture;
+// `WINMAC_WIRE_OVERLAY`: overhead wires drawn again at output resolution after the upscale.
+#[cfg(windows)]
+pub(crate) mod wire_overlay;
+// `WINMAC_RAIN_LAYER`: falling rain goes over the picture after the upscale.
+#[cfg(windows)]
+pub(crate) mod rain_layer;
 #[cfg(all(test, windows))]
 mod tests;
 
@@ -47,7 +53,7 @@ use bridge::{
 };
 #[cfg(windows)]
 use bridge::{
-    LayerArgs, NewBufferArgs, PanelArgs, PresentArgs, ResidentArgs, SubmitArgs, WaitArgs, WrapArgs,
+    DisplayArgs, LayerArgs, NewBufferArgs, PanelArgs, PresentArgs, ResidentArgs, SubmitArgs, WaitArgs, WrapArgs,
 };
 #[cfg(windows)]
 pub(crate) use bridge::{SamplerArgs, TextureArgs, ViewArgs};
@@ -108,8 +114,17 @@ pub(crate) fn on() -> bool {
 /// The Metal device behind the bridge.
 pub(crate) struct Metal {
     bridge: Bridge,
+    native_lod_bias: bool,
     #[cfg(windows)]
     presenting: Mutex<Presenting>,
+}
+
+impl Metal {
+    /// Whether the bridge applies `MTLSamplerDescriptor.lodBias` natively and clears
+    /// `IRCompatibilityFlagSamplerLODBias` (bit 3) so `Entry.metadata` must be 0.
+    pub(crate) fn native_lod_bias(&self) -> bool {
+        self.native_lod_bias
+    }
 }
 
 static METAL: OnceLock<Option<Metal>> = OnceLock::new();
@@ -131,6 +146,33 @@ pub(crate) fn metal() -> Option<&'static Metal> {
             }
         })
         .as_ref()
+}
+
+/// What HDR10 output can show on the connected screens (`WINMAC_HDR`,
+/// `crate::hdr`), or `None` without the Metal backend.
+#[cfg(windows)]
+pub(crate) fn hdr_display() -> Option<DisplayArgs> {
+    let mut a = DisplayArgs::default();
+    // SAFETY: the entry's struct.
+    unsafe { metal()?.bridge.call(Call::HdrDisplay, &mut a) };
+    Some(a)
+}
+
+/// Gives the bridge what the settings ask of the HDR10 picture. It is kept there, so any thread may.
+#[cfg(windows)]
+pub(crate) fn hdr_tell() {
+    if let Some(m) = metal() {
+        tell_hdr(&m.bridge);
+    }
+}
+
+#[cfg(windows)]
+fn tell_hdr(bridge: &bridge::Bridge) {
+    for (option, value) in crate::hdr::take() {
+        let mut args = DisplayArgs { on: option + 1, max_nits: f64::from(value), ..Default::default() };
+        // SAFETY: the entry's struct.
+        unsafe { bridge.call(Call::HdrDisplay, &mut args) };
+    }
 }
 
 /// Words the library writes: the last serial the GPU finished, and how many
@@ -270,6 +312,9 @@ fn make() -> Result<Metal, String> {
     if init.ok == 0 {
         return Err(bridge::text(&init.err));
     }
+    // Before the window has its layer, which is made for HDR10 or not.
+    #[cfg(windows)]
+    tell_hdr(&bridge);
     // The cost of one call into the library, for the rule of one call per
     // submission, present or batch and never one per draw.
     let calls = 10_000u32;
@@ -286,6 +331,7 @@ fn make() -> Result<Metal, String> {
         argument_buffer_samplers = init.max_samplers,
         host_arch = if init.host_flags & 1 != 0 { "arm64" } else { "x86_64" },
         rosetta = init.host_flags & 2 != 0,
+        native_lod_bias = init.host_flags & 4 != 0,
         call_ns,
         "Metal device ready through the bridge"
     );
@@ -302,6 +348,7 @@ fn make() -> Result<Metal, String> {
     crate::texback::announce();
     Ok(Metal {
         bridge,
+        native_lod_bias: init.host_flags & 4 != 0,
         #[cfg(windows)]
         presenting: Mutex::new(Presenting::default()),
     })
@@ -645,6 +692,50 @@ impl Metal {
         tracing::debug!(convert_us = a.convert_us, build_us = a.build_us, mesh, "metal: render pipeline");
         Ok(RenderPipeline { handle: a.handle, threads: a.threads })
     }
+
+    /// `WINMAC_WIRE_OVERLAY`: a vertex (or, with `mesh`, a mesh) program (a DXIL container carrying its
+    /// root signature) with the bridge's wire coverage fragment program (kind flag [`bridge::WIRE_OVERLAY`]):
+    /// an `R16Float` target with additive blending, an `R32Float` one that keeps the most, no depth.
+    #[cfg(windows)]
+    pub(crate) fn wire_overlay_pipeline(&self, first: &[u8], mesh: bool, topology: u64) -> Result<Handle, String> {
+        let one = 1; // MTLBlendFactorOne
+        let mut colors = [0; 8];
+        colors[0] = format::mtl::R16_FLOAT;
+        colors[1] = format::mtl::R32_FLOAT;
+        let mut blend = [0; 8];
+        blend[0] = blend_word(true, [one, one, 0], [one, one, 0], 15);
+        blend[1] = blend_word(true, [one, one, 4], [one, one, 4], 15); // MTLBlendOperationMax
+        let mut a = bridge::GraphicsArgs {
+            kind: (if mesh { 2 } else { 1 }) | bridge::WIRE_OVERLAY,
+            first: first.as_ptr() as u64,
+            first_len: first.len() as u64,
+            geometry: 0,
+            geometry_len: 0,
+            fragment: 0,
+            fragment_len: 0,
+            colors,
+            depth: 0,
+            stencil: 0,
+            samples: 1,
+            alpha_to_coverage: 0,
+            topology,
+            blend,
+            inputs: 0,
+            input: [VertexInput::default(); 16],
+            ok: 0,
+            handle: 0,
+            threads: [0; 3],
+            convert_us: 0,
+            build_us: 0,
+            err: [0; 256],
+        };
+        // SAFETY: the entry's struct; the container outlives the call.
+        unsafe { self.bridge.call(Call::Graphics, &mut a) };
+        if a.ok != 1 {
+            return Err(bridge::text(&a.err));
+        }
+        Ok(a.handle)
+    }
 }
 
 #[cfg(windows)]
@@ -952,6 +1043,7 @@ impl Metal {
             unsafe { self.bridge.call(Call::Panel, &mut args) };
             crate::live::answered(slot, args.value, args.ok != 0);
         }
+        tell_hdr(&self.bridge);
         for change in crate::overlay::mac::changes(size.0 as u32, size.1 as u32) {
             let mut args = match &change.picture {
                 Some((width, height, pixels, inset)) => PanelArgs {
@@ -1052,15 +1144,16 @@ impl Metal {
     }
 
     /// Shows title frame `frame`, whose shown plane is `size` (width,
-    /// height) when known, in WinMac's window.
-    pub(crate) fn present(&self, frame: u64, size: Option<(u32, u32)>, texture: Handle, overlay: Handle) {
+    /// height) when known, in WinMac's window. `pq`: the plane is the title's
+    /// HDR10 picture (`WINMAC_HDR`), shown as it is on the HDR10 layer.
+    pub(crate) fn present(&self, frame: u64, size: Option<(u32, u32)>, texture: Handle, pq: bool, overlay: Handle) {
         let mut p = self.presenting.lock().unwrap_or_else(|e| e.into_inner());
         if p.window.is_none() && !self.find_layer(&mut p, size) {
             return;
         }
         HAS_LAYER.store(true, Ordering::Release);
         // The settings menu's panel and what it changed, ahead of the present that shows them.
-        if crate::overlay::mac::wanted() || crate::live::pending() {
+        if crate::overlay::mac::wanted() || crate::live::pending() || crate::hdr::pending() {
             self.panels(p.size);
         }
         // `WINMAC_METAL_RT`: its counters' line, once a second.
@@ -1074,6 +1167,7 @@ impl Metal {
             overlay,
             pipes_left: crate::pipeline::making(),
             pipes_done: crate::pipeline::made_so_far(),
+            pq: u64::from(pq),
             ..Default::default()
         };
         // SAFETY: the entry's struct.
