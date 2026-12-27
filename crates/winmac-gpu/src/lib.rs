@@ -143,6 +143,9 @@ pub mod frame;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod idle_memory;
 pub mod pause;
+// mac: `WINMAC_HAIR_ROWS=1`, off by default.
+#[cfg(windows)]
+mod hair_rows;
 mod hold;
 #[cfg(windows)]
 mod host;
