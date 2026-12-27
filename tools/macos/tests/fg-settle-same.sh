@@ -38,6 +38,7 @@ static uint64_t mtl4_pres_push(id<MTLBuffer> b, size_t *used, const void *p, siz
 #include "tools/metal/fg-projection/projected.h"
 #include "tools/metal/bridge/fg-settle.h"
 static id<MTLTexture> fg_scene_cover; // fg-scene.h
+__attribute__((unused)) static BOOL fg_shadow_checks(void) { return NO; } // its default
 static void mtl4_fg_project_sync_residency(void)
 {
     static id last;

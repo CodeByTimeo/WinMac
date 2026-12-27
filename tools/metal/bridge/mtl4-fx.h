@@ -741,6 +741,143 @@ static BOOL fg_project_encode_mtl4(
     return YES;
 }
 
+enum { PICK_PAIRS = 10, PICK_SKIP = 3, PICK_SOON = 20, PICK_REST = 900, PICK_SLOW = 15, PICK_AGAIN = 1500 };
+typedef struct {
+    int half;
+    unsigned turn;
+    int seen, n, rest;
+    double sum;
+    double fixed, kept;
+    double interval;
+    int soon;
+    int slow, looks, look;
+    unsigned long w, h;
+} SpacingPick;
+
+static void spacing_turn(SpacingPick *h, int half, int rest)
+{
+    h->half = half;
+    h->turn++;
+    h->seen = h->n = 0;
+    h->sum = h->kept = 0;
+    h->look = h->slow = 0;
+    if (rest) h->rest = rest;
+}
+
+static void spacing_seen(SpacingPick *h, unsigned turn, double target, double gap)
+{
+    if (turn != h->turn || !(gap > 0 && gap < 3 * target) || ++h->seen <= PICK_SKIP) return;
+    h->sum += fabs(gap - target);
+    h->n++;
+}
+
+static void spacing_fit(SpacingPick *h, unsigned long wide, unsigned long high)
+{
+    if (h->w == wide && h->h == high) return;
+    h->w = wide;
+    h->h = high;
+    h->rest = h->soon = 0;
+    spacing_turn(h, 0, 0);
+}
+
+static int spacing_pick(SpacingPick *h, double interval, double gpu)
+{
+    if (h->rest) h->rest--;
+    if (h->looks) h->looks--;
+    if (h->n < PICK_PAIRS) return h->half;
+    double off = h->sum / h->n;
+    h->sum = 0;
+    h->n = 0;
+    if (h->look) {
+        h->look = 0;
+        if (interval < 0.94 * h->interval) h->rest = PICK_REST;
+        else {
+            double kept = h->kept;
+            spacing_turn(h, 1, 0);
+            h->kept = kept;
+        }
+    } else if (!h->half) {
+        h->fixed = off;
+        if (off > 0.0063 && !h->rest) spacing_turn(h, 1, 0);
+    } else if (!(h->kept > 0)) {
+        if (off > 0.006 || off > h->fixed - 0.0015) {
+            h->soon = h->soon ? (h->soon * 2 < PICK_REST ? h->soon * 2 : PICK_REST) : PICK_SOON;
+            spacing_turn(h, 0, h->soon);
+        } else h->kept = fmax(off, 1e-6);
+    } else if (off > 0.006 && off > h->kept + 0.0015) {
+        spacing_turn(h, 0, 0);
+    } else {
+        h->soon = 0;
+        h->slow = gpu > 0 && gpu < 0.85 * interval ? h->slow + 1 : 0;
+        if (h->slow >= PICK_SLOW && !h->looks) {
+            double kept = h->kept;
+            h->interval = interval;
+            h->slow = 0;
+            h->looks = PICK_AGAIN;
+            spacing_turn(h, 0, 0);
+            h->kept = kept;
+            h->look = 1;
+        }
+    }
+    return h->half;
+}
+
+static SpacingPick spacing_picked;
+static os_unfair_lock spacing_pick_lock = OS_UNFAIR_LOCK_INIT;
+
+static void (^spacing_show(id<CAMetalDrawable> generated, id<CAMetalDrawable> real, double dt, double gpu))(void)
+{
+    static int fits = -1;
+    if (fits < 0) fits = [device supportsFamily:(MTLGPUFamily)1010];
+    if (!fits) return nil;
+    os_unfair_lock_lock(&spacing_pick_lock);
+    spacing_fit(&spacing_picked, real.texture.width, real.texture.height);
+    int half = spacing_pick(&spacing_picked, dt, gpu);
+    unsigned turn = spacing_picked.turn;
+    os_unfair_lock_unlock(&spacing_pick_lock);
+    const double target = dt * 0.5;
+    __block double first = 0, second = 0, shown = -1;
+    __block BOOL ready = NO, asked = NO;
+    void (^sample)(double, BOOL) = ^(double time, BOOL is_real) {
+        os_unfair_lock_lock(&spacing_pick_lock);
+        if (is_real) second = time; else first = time;
+        if (first > 0 && second > 0) spacing_seen(&spacing_picked, turn, target, second - first);
+        os_unfair_lock_unlock(&spacing_pick_lock);
+    };
+    [real addPresentedHandler:^(id<MTLDrawable> d) { sample(d.presentedTime, YES); }];
+    if (!half) {
+        [generated addPresentedHandler:^(id<MTLDrawable> d) { sample(d.presentedTime, NO); }];
+        return nil;
+    }
+    void (^ask)(void) = ^{
+        os_unfair_lock_lock(&spacing_pick_lock);
+        BOOL now = !asked && ready && shown >= 0;
+        if (now) asked = YES;
+        double at = shown;
+        os_unfair_lock_unlock(&spacing_pick_lock);
+        if (!now) return;
+        if (at > 0) [real presentAtTime:at + target];
+        else [real present];
+    };
+    void (^know)(double) = ^(double time) {
+        os_unfair_lock_lock(&spacing_pick_lock);
+        if (shown < 0) shown = time;
+        os_unfair_lock_unlock(&spacing_pick_lock);
+        ask();
+    };
+    [generated addPresentedHandler:^(id<MTLDrawable> d) {
+        sample(d.presentedTime, NO);
+        know(d.presentedTime);
+    }];
+    return ^{
+        os_unfair_lock_lock(&spacing_pick_lock);
+        ready = YES;
+        os_unfair_lock_unlock(&spacing_pick_lock);
+        ask();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ know(0); });
+    };
+}
+
 static BOOL present_mtl4_body_impl(
     struct present_args *a, id<CAMetalDrawable> drawable, id<CAMetalDrawable> drawable_interp,
     id<MTLTexture> target, BOOL fit, MTLViewport viewport, id<MTLRenderPipelineState> pipeline,
@@ -806,6 +943,7 @@ static BOOL present_mtl4_body_impl(
     float disp_mv_sx = 1.0f, disp_mv_sy = 1.0f;
     int disp_depth_rev = 0;
     double disp_half_dt = 0.0;
+    void (^show_real)(void) = nil;
     int disp_bail_hold = 0;
 
     // Stage 1: offscreen FG interpolation / seeding on q4 (never blocks q4 on drawables).
@@ -1394,11 +1532,14 @@ static BOOL present_mtl4_body_impl(
             dispatch_semaphore_signal(isem);
         }];
         if (!disp_bail_hold && spacing_enabled()) {
-            int was_slow = spacing_slow;
+            static BOOL was_spaced;
             if (disp_reset_fg) spacing_state = (SpacingGate){0};
             spacing_slow = spacing_gate(&spacing_state, fg_ema_dt, spacing_gpu());
-            if (spacing_slow) {
-                disp_half_dt = spacing_pair(drawable_interp, drawable, frame_id, fg_ema_dt, disp_reset_fg || !was_slow);
+            show_real = spacing_show(drawable_interp, drawable, fg_ema_dt, spacing_gpu());
+            const BOOL spaced = spacing_slow && !show_real, anew = disp_reset_fg || !was_spaced;
+            was_spaced = spaced;
+            if (spaced) {
+                disp_half_dt = spacing_pair(drawable_interp, drawable, frame_id, fg_ema_dt, anew);
                 fg_pace_dt = disp_half_dt;
             }
         }
@@ -1575,7 +1716,8 @@ static BOOL present_mtl4_body_impl(
         [to commit:&cb_r4 count:1 options:ropts];
         [to signalDrawable:drawable];
         [to signalEvent:mtl4_disp_ev value:disp_done];
-        if (fg_paced_real) [drawable presentAfterMinimumDuration:fg_pace_dt];
+        if (show_real) show_real();
+        else if (fg_paced_real) [drawable presentAfterMinimumDuration:fg_pace_dt];
         else [drawable present];
     };
     if (in_turn) {

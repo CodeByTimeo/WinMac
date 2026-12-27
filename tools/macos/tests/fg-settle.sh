@@ -529,7 +529,7 @@ static int shadow_check(float step, id<MTLDevice> d, id<MTLLibrary> lib)
         [t[i] replaceRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0 withBytes:depth ? (void *)z : motion ? (void *)mv : i == 8 ? (void *)blank : i == 3 ? (void *)old : (void *)pic bytesPerRow:W * (motion ? 8 : 4)];
     }
     NSError *e = nil;
-    id<MTLComputePipelineState> run = [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"wmSettle"] error:&e];
+    id<MTLComputePipelineState> run = settle_pso(d, lib, NO); // (the HUD is in the picture)
     id<MTLComputePipelineState> light = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:FG_FLOW_SOURCE options:nil error:&e] newFunctionWithName:@"light"] error:&e];
     if (!run || !light) { fprintf(stderr, "shadow: %s\n", e.localizedDescription.UTF8String); return 1; }
     id<MTLCommandBuffer> cb = [[d newCommandQueue] commandBuffer];
