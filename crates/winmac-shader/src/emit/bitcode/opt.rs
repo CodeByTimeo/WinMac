@@ -93,6 +93,9 @@ pub const OWN_LIGHTS_ALL: u32 = 1 << 25;
 /// Integers whose bits nothing reads, and checks the ranges of values settle ([`bits`]). Only where asked for
 /// (`WINMAC_SHADER_BITS=1`).
 pub const BITS: u32 = 1 << 26;
+/// Not a pass: a cube lookup whose face, s and t the program works out of one direction is given that direction
+/// (`Lower::cube_source`, `WINMAC_CUBE_DIRECT=1`). Here because the translation's key has these bits.
+pub const CUBE_DIRECT: u32 = 1 << 27;
 /// Passes with a switch of their own, not part of [`ALL`].
 pub const ASKED: u32 = OWN_LIGHTS | OWN_LIGHTS_ALL | BITS;
 /// The passes over the module.

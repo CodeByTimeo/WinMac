@@ -313,6 +313,8 @@ mod lower;
 #[cfg(test)]
 mod clean_tests;
 #[cfg(test)]
+mod cube_direct_tests;
+#[cfg(test)]
 mod mac_tests;
 #[cfg(test)]
 mod mark_tests;
@@ -1169,6 +1171,8 @@ pub mod clean {
     pub const OWN_LIGHTS_ALL: u32 = super::bitcode::opt::OWN_LIGHTS_ALL;
     /// Integers whose bits nothing reads go, and checks the ranges of values settle.
     pub const BITS: u32 = super::bitcode::opt::BITS;
+    /// A cube lookup is given its direction instead of the console's face coordinates turned back into one.
+    pub const CUBE_DIRECT: u32 = super::bitcode::opt::CUBE_DIRECT;
     /// Every pass.
     pub const ALL: u32 = super::bitcode::opt::ALL;
 }

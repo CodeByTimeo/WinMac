@@ -1302,6 +1302,11 @@ pub(crate) fn shader_clean() -> u32 {
         if std::env::var("WINMAC_SHADER_BITS").is_ok_and(|v| v.trim() == "1") {
             passes |= winmac_shader::emit::clean::BITS;
         }
+        // `WINMAC_CUBE_DIRECT=1` (off unless set): a cube lookup is given the direction the program worked its face and
+        // coordinates out of, not one worked back out of those.
+        if std::env::var("WINMAC_CUBE_DIRECT").is_ok_and(|v| v.trim() == "1") {
+            passes |= winmac_shader::emit::clean::CUBE_DIRECT;
+        }
         if passes != 0 {
             tracing::info!(passes, "WINMAC_SHADER_CLEAN=1: translated modules get the clean-up passes");
         }
