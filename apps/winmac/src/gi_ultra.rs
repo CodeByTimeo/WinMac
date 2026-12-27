@@ -5,7 +5,7 @@
 //! unused Ultra preset ships with three zero denominators.
 //!
 //! The same table says at which levels reflections are traced at half the render size: every one but Ultra, by three
-//! switches, one for each kind of surface. `WINMAC_FULL_REFLECTIONS=1` clears them, so that a level below Ultra traces
+//! switches: opaque surfaces, see-through ones, water. `WINMAC_FULL_REFLECTIONS=1` clears the first two, so that a level below Ultra traces
 //! at the full size without Ultra's other costs. From an earlier GPL-3.0-or-later project (see NOTICE). The five
 //! programs that have to know are the shader cache's (`winmac_gpu::full_reflections`).
 
@@ -47,8 +47,12 @@ pub(super) fn repair(table: &mut [u8]) -> bool {
 const HALF_SIZE: usize = 0x20;
 const HALF: [u8; 12] = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const FULL: [u8; 12] = [0; 12];
+/// What the levels below Ultra get: opaque and see-through surfaces at the full size, the water at its own. At the full
+/// size no water reflections are drawn at all, with its resolve changed or not: open water is flat and dark (seen on
+/// Apple family 10, M5 Pro, with each switch tried alone).
+const FULL_BUT_WATER: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 
-/// Has every level trace its reflections at the full render size. Nothing unless all four rows are the shipped ones.
+/// Has every level trace its reflections at the full render size, but for the water's. Nothing unless all four rows are the shipped ones.
 fn full_size(table: &mut [u8]) -> bool {
     let at = |row: usize| row * ROW + HALF_SIZE..row * ROW + HALF_SIZE + HALF.len();
     let ranges = |row: usize| {
@@ -58,7 +62,7 @@ fn full_size(table: &mut [u8]) -> bool {
     if table.len() != SIZE || !(0..3).all(|row| table[at(row)] == HALF && ranges(row)) || table[at(3)] != FULL {
         return false;
     }
-    (0..3).for_each(|row| table[at(row)].copy_from_slice(&FULL));
+    (0..3).for_each(|row| table[at(row)].copy_from_slice(&FULL_BUT_WATER));
     true
 }
 
@@ -77,7 +81,7 @@ pub(super) fn install(base: usize, size_of_image: usize) {
         if !full_size(&mut copy) {
             println!("reflections    left at the title's own size: its quality table is not the one known (WINMAC_FULL_REFLECTIONS)");
         } else if winmac_loader::patch_code(base as u64, TABLE as u32, &orig, &copy) {
-            println!("reflections    traced at the full render size (WINMAC_FULL_REFLECTIONS=1)");
+            println!("reflections    traced at the full render size, the water's at the title's own (WINMAC_FULL_REFLECTIONS=1)");
         } else {
             println!("reflections    left at the title's own size: the table could not be written (WINMAC_FULL_REFLECTIONS)");
         }
@@ -146,7 +150,8 @@ mod tests {
         let shipped = table;
         assert!(full_size(&mut table));
         for (at, (a, b)) in shipped.iter().zip(&table).enumerate() {
-            let switch = at / ROW < 3 && (HALF_SIZE..HALF_SIZE + 12).contains(&(at % ROW));
+            // (the third of a level's switches is the water's)
+            let switch = at / ROW < 3 && (HALF_SIZE..HALF_SIZE + 8).contains(&(at % ROW));
             assert_eq!(*b, if switch { 0 } else { *a }, "{at:#x}");
         }
         // Once, and in either order with the repair.
