@@ -142,6 +142,7 @@ pub mod frame;
 // Texture memory unused for a while (`WINMAC_IDLE_TEXTURE_MEMORY`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod idle_memory;
+pub mod pause;
 mod hold;
 #[cfg(windows)]
 mod host;
