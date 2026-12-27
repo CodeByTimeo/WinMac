@@ -898,6 +898,8 @@ pub fn run(
             false,
         );
     }
+    // `WINMAC_FULL_CAMERA_TURN=1`: motion vectors have the camera's whole turn.
+    crate::camera_turn::install(image.base(), image.info().size_of_image as usize);
     crate::hooks::first_person(image.base());
     crate::hooks::aim_vignette(image.base());
     // `WINMAC_EFFECTS_AT_SOURCE=1`: effects the player leaves out are left out by the title itself.
