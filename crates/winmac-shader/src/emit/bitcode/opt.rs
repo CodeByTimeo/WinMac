@@ -96,6 +96,14 @@ pub const BITS: u32 = 1 << 26;
 /// Not a pass: a cube lookup whose face, s and t the program works out of one direction is given that direction
 /// (`Lower::cube_source`, `WINMAC_CUBE_DIRECT=1`). Here because the translation's key has these bits.
 pub const CUBE_DIRECT: u32 = 1 << 27;
+/// Not a pass: a typed buffer is read and written through its float view alone, whatever its format's kind
+/// (`Lower::typed_kind`, `WINMAC_TYPED_ONE=1`).
+pub const TYPED_ONE: u32 = 1 << 21;
+/// Not a pass: a raw or structured shader view at a computed heap index is read without looking the slot up in the
+/// view-stride table (`Lower::buffer_guard`, `WINMAC_SLOT_NULLS=1`).
+pub const SLOT_NULLS: u32 = 1 << 22;
+/// The bits that are not passes.
+pub const LOWERING: u32 = CUBE_DIRECT | TYPED_ONE | SLOT_NULLS;
 /// Passes with a switch of their own, not part of [`ALL`].
 pub const ASKED: u32 = OWN_LIGHTS | OWN_LIGHTS_ALL | BITS;
 /// The passes over the module.

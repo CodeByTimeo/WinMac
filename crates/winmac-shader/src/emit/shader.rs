@@ -19,7 +19,7 @@ pub(crate) struct CleanScope(u32);
 
 impl CleanScope {
     pub(crate) fn new(passes: u32) -> Self {
-        CleanScope(CLEAN.with(|c| c.replace(passes & (opt::MODULE | opt::CUBE_DIRECT))))
+        CleanScope(CLEAN.with(|c| c.replace(passes & (opt::MODULE | opt::LOWERING))))
     }
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn clean_in_tests() -> u32 {
         };
         match n {
             Some(1) => opt::ALL,
-            Some(n) => n & (opt::MODULE | opt::CUBE_DIRECT),
+            Some(n) => n & (opt::MODULE | opt::LOWERING),
             None => 0,
         }
     })

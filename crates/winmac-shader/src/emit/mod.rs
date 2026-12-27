@@ -1173,6 +1173,10 @@ pub mod clean {
     pub const BITS: u32 = super::bitcode::opt::BITS;
     /// A cube lookup is given its direction instead of the console's face coordinates turned back into one.
     pub const CUBE_DIRECT: u32 = super::bitcode::opt::CUBE_DIRECT;
+    /// Typed buffers are read and written through their float view alone.
+    pub const TYPED_ONE: u32 = super::bitcode::opt::TYPED_ONE;
+    /// A read-only buffer's slot is not asked whether it holds a buffer view.
+    pub const SLOT_NULLS: u32 = super::bitcode::opt::SLOT_NULLS;
     /// Every pass.
     pub const ALL: u32 = super::bitcode::opt::ALL;
 }

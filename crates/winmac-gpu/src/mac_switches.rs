@@ -1307,6 +1307,21 @@ pub(crate) fn shader_clean() -> u32 {
         if std::env::var("WINMAC_CUBE_DIRECT").is_ok_and(|v| v.trim() == "1") {
             passes |= winmac_shader::emit::clean::CUBE_DIRECT;
         }
+        // `WINMAC_TYPED_ONE=1` (off unless set): a typed buffer is read and written through its float view alone,
+        // with no branch on its format's kind. For GPUs whose format alone decides what the registers hold.
+        if std::env::var("WINMAC_TYPED_ONE").is_ok_and(|v| v.trim() == "1") {
+            passes |= winmac_shader::emit::clean::TYPED_ONE;
+        }
+        // `WINMAC_SLOT_NULLS=1` (off unless set; needs `WINMAC_METAL_BOUNDS=0`): a raw or structured shader view at a
+        // computed heap index is read without asking whether the slot holds a buffer view: if not, the slot has the null
+        // view's address (a ray-tracing structure's has its header's). Unordered views are still asked for.
+        if std::env::var("WINMAC_SLOT_NULLS").is_ok_and(|v| v.trim() == "1") {
+            if std::env::var("WINMAC_METAL_BOUNDS").is_ok_and(|v| v.trim() == "0") {
+                passes |= winmac_shader::emit::clean::SLOT_NULLS;
+            } else {
+                tracing::warn!("WINMAC_SLOT_NULLS=1 needs WINMAC_METAL_BOUNDS=0: left off");
+            }
+        }
         if passes != 0 {
             tracing::info!(passes, "WINMAC_SHADER_CLEAN=1: translated modules get the clean-up passes");
         }
