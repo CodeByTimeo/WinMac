@@ -846,6 +846,9 @@ pub fn run(
             Err(why) => println!("lookup guard   not applied: {why}"),
         }
     }
+    // The title's wait events and table locks do not run out (`WINMAC_WAIT_EVENTS=1`).
+    // SAFETY: the mapped title image, never unmapped; no title thread runs yet.
+    unsafe { winmac_loader::wait_events::install(image.base()) };
     crate::weather::install(image.base());
     crate::rain::install(
         image.base(),
