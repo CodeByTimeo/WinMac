@@ -259,6 +259,7 @@ int main(int argc, char **argv)
             *(void **)&way[ways].init = dlsym(l, "step_init"); *(void **)&way[ways].keep = dlsym(l, "step_keep"); *(void **)&way[ways].make = dlsym(l, "step_make");
             if (!way[ways].init(device)) { fprintf(stderr, "%s: not ready\n", argv[i]); return 1; }
         }
+        unsetenv("WINMAC_METALFX_FG_FLOW_DIV");
         got[0] = malloc(N * 4); got[1] = malloc(N * 4);
         BOOL same = YES;
         float *z = malloc(M * 4), *m = malloc(M * 8), *see = malloc(N * 12);
