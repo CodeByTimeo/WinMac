@@ -11,7 +11,8 @@ of the game, a 64-digit hash, and a link to a GitHub repository that is neither 
 this repository's own files (its dependencies). The run's log is public, so it names a post and a reason, never the text.
 
   moderate.py event                                  the post in GITHUB_EVENT_PATH
-  moderate.py sweep --since <ISO time> [--only review] [--apply]   posts changed since then; lists only, without --apply
+  moderate.py sweep --since <ISO time> [--only hourly] [--apply]
+        posts changed since then; lists only, without --apply. hourly: what no event covers (see hourly())
 """
 import argparse
 import json
@@ -20,6 +21,8 @@ import re
 import subprocess
 import sys
 
+# Pull requests from before the clean-up started are left as they are.
+STARTED = "2026-12-27T17:42:00Z"
 MEDIA_TEXT = "[image or video removed]"
 CUT_TEXT = "[removed]"
 ATTR = r"""(?:"[^"]*"|'[^']*'|[^'">])*"""
@@ -150,20 +153,24 @@ def handle(rules, path, post, is_comment, apply):
     return True
 
 
+def hourly(name, post):
+    """Whether the hourly run looks at a post: comments on a diff, and pull requests opened since the clean-up started."""
+    return name == "pulls/comments" or (name == "issues" and "pull_request" in post and post["created_at"] >= STARTED)
+
+
 def event_path(repo, event):
     """The API address of the post an event is about, and whether it is a comment."""
     if "comment" in event:
         kind = "pulls" if "pull_request_review_id" in event["comment"] else "issues"
         return f"repos/{repo}/{kind}/comments/{event['comment']['id']}", True
-    # A pull request's title and text are those of its issue.
-    return f"repos/{repo}/issues/{(event.get('issue') or event['pull_request'])['number']}", False
+    return f"repos/{repo}/issues/{event['issue']['number']}", False
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["event", "sweep"])
     parser.add_argument("--since")
-    parser.add_argument("--only", choices=["review"])
+    parser.add_argument("--only", choices=["hourly"])
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
@@ -189,12 +196,15 @@ def main():
     if not args.since:
         parser.error("sweep needs --since")
     ok = True
-    lists = [("pulls/comments", True)]
-    if args.only != "review":
-        lists += [("issues/comments", True), ("issues", False)]
+    # A pull request's title and text are those of its issue.
+    lists = [("pulls/comments", True), ("issues", False)]
+    if args.only != "hourly":
+        lists.append(("issues/comments", True))
     for name, is_comment in lists:
         state = "" if is_comment else "&state=all"
         for post in api(f"repos/{repo}/{name}?since={args.since}&per_page=100{state}", pages=True):
+            if args.only == "hourly" and not hourly(name, post):
+                continue
             path = f"repos/{repo}/{name}/{post['id'] if is_comment else post['number']}"
             ok &= handle(rules, path, post, is_comment, args.apply)
     return 0 if ok else 1
