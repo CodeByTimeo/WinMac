@@ -1090,6 +1090,12 @@ pub(crate) fn metal_rt_top_refit() -> u32 {
     })
 }
 
+/// mac, `WINMAC_METAL_RT_TOP_REFIT_NEW` (0 = off): rebuild a refitted top level once this many new instances have piled up.
+pub(crate) fn metal_rt_top_refit_new() -> u32 {
+    static ON: OnceLock<u32> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("WINMAC_METAL_RT_TOP_REFIT_NEW").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+
 /// mac, `WINMAC_METAL_RT_FAST_TRACE` (0 unless set; needs [`metal_rt`]; not measured on any Apple family yet):
 /// which structures are built for faster ray traversal (`MTLAccelerationStructureUsagePreferFastIntersection`)
 /// at the cost of slower builds. `1`: every top level. `2`: also the bottom levels the title asks to trace fast

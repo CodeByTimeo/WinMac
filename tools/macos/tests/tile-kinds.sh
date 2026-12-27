@@ -71,7 +71,7 @@ TEST
 } > "$root/t.m"
 clang -fobjc-arc -framework Foundation -framework Metal "$root/t.m" -o "$root/t"
 WINMAC_METAL_TILE_KINDS=1 "$root/t"
-# On for family 9 only, and 0 still turns it off.
+# Off on every family, and an explicit value stays.
 mkdir -p "$root/tools/macos" "$root/target/metal"
 cp tools/macos/play-main-mac.sh "$root/tools/macos/"
 printf '#!/bin/sh\necho "${WINMAC_METAL_TILE_KINDS-unset}"\n' > "$root/tools/macos/winmac.sh"
@@ -79,7 +79,6 @@ for family in 1007 1008 1009 1010; do
     printf '#!/bin/sh\necho %s\n' "$family" > "$root/target/metal/gpu-family"
     chmod +x "$root/tools/macos/winmac.sh" "$root/target/metal/gpu-family"
     launch() { env -i PATH="$PATH" WINMAC_GPU=metal RAYS=0 "$@" sh "$root/tools/macos/play-main-mac.sh" test.exe 2> /dev/null; }
-    if [ "$family" = 1009 ]; then want=1; else want=unset; fi
-    [ "$(launch)" = "$want" ] && [ "$(launch WINMAC_METAL_TILE_KINDS=0)" = 0 ] || { echo "tile-kinds: wrong default on family $family" >&2; exit 1; }
+    [ "$(launch)" = unset ] && [ "$(launch WINMAC_METAL_TILE_KINDS=1)" = 1 ] || { echo "tile-kinds: wrong default on family $family" >&2; exit 1; }
 done
 echo 'tile-kinds: launcher defaults ok'

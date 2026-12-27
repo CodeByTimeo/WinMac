@@ -470,9 +470,6 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
     1010\ *) d WINMAC_METAL_PRESENT_FILTER metalfx ;;
     *) d WINMAC_METAL_PRESENT_FILTER linear ;;
   esac
-  # Smaller tiles for the render passes that are faster with them. 0.7 ms less per frame on an M3 Max, the only one measured
-  # (family 9). Same picture.
-  if [ "$fg_family" = 1009 ]; then d WINMAC_METAL_TILE_KINDS 1; fi
   # Left off: WINMAC_WATCH_TAKE_MANY, WINMAC_WATCH_BATCHES, WINMAC_METAL_UNMAP_BATCH and WINMAC_METAL_PUMP_WRAP_CACHE
   # (no frame rate gained, three times the write faults) and WINMAC_WATCH_READ_AHEAD (it opened no block ahead).
   # A copy that names a mip level WINMAC_METAL_TEX_MIP_DROP left out goes on with the texture made again whole, where the
