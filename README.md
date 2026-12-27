@@ -267,7 +267,7 @@ Lamps lose their light in whole squares of the picture, which come and go as you
 
 ### Teeth on steep edges in the sun, and dots in soft shadows
 
-**Applies to:** every Apple family. Corrected by default on M5 (Apple family 10) only, measured on an M5 Pro; M1 to M4 (families 7 to 9) and M6 are not measured and keep it off.
+**Applies to:** every Apple family. Corrected by default on Apple family 10 (M5, M6), measured on an M5 Pro only; M1 to M4 (families 7 to 9) are not measured and keep it off.
 
 The title works out the sun's shadow for every other pixel and copies it to the one beside, so the corner of a post gets a row lit and a row dark. `WINMAC_FULL_SUN_SHADOWS=1` works it out for every pixel (**WinMac.app:** **All switches**, *Full detail sun shadows*; **command line:** in front of the launcher). On the M5 Pro it cost up to 0.9 ms a frame on a sunny deck and nothing that could be seen in a busy street. The PS5 Pro look turns it on for every Mac. `WINMAC_FULL_SUN_SHADOWS=0` turns it off.
 
