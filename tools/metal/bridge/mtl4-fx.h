@@ -228,7 +228,9 @@ static id mtl4_get_temporal_scaler(
     }
     MTLFXTemporalScalerDescriptor *md = mfx_descriptor(want);
     u64 began = now_ns();
+    mtl4_fx_compile_begin();
     id<MTL4FXTemporalScaler> s4 = mfx_take_prewarmed(want, 1) ?: [md newTemporalScalerWithDevice:device compiler:(id<MTL4Compiler>)mtl4_fx_compiler];
+    mtl4_fx_compile_end();
     if (s4) {
         mfx4_temporal = s4;
         mfx4_temporal_k = want;
@@ -266,7 +268,9 @@ static id mtl4_get_spatial_scaler(
     sd.outputWidth = want.out_w;
     sd.outputHeight = want.out_h;
     sd.colorProcessingMode = want.mode;
+    mtl4_fx_compile_begin();
     id<MTL4FXSpatialScaler> s4 = [sd newSpatialScalerWithDevice:device compiler:(id<MTL4Compiler>)mtl4_fx_compiler];
+    mtl4_fx_compile_end();
     if (s4) {
         mfx4_spatial = s4;
         mfx4_spatial_k = want;
@@ -299,7 +303,9 @@ static id<MTLTexture> mtl4_fx4_prepare(
     d.outputWidth = width; d.outputHeight = height;
     d.colorTextureFormat = plane.pixelFormat; d.outputTextureFormat = format;
     d.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
+    mtl4_fx_compile_begin();
     id<MTL4FXSpatialScaler> s = [d newSpatialScalerWithDevice:device compiler:(id<MTL4Compiler>)mtl4_fx_compiler];
+    mtl4_fx_compile_end();
     if (!s) { fx4_failed = 1; return nil; }
     MTLTextureDescriptor *ti = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:plane.pixelFormat
                                                                                   width:plane.width height:plane.height mipmapped:NO];
@@ -354,7 +360,9 @@ static id mtl4_get_frame_interpolator(
     d.inputHeight = in_h;
     d.outputWidth = out_w;
     d.outputHeight = out_h;
+    mtl4_fx_compile_begin();
     id<MTL4FXFrameInterpolator> fg4 = [d newFrameInterpolatorWithDevice:device compiler:(id<MTL4Compiler>)mtl4_fx_compiler];
+    mtl4_fx_compile_end();
     struct mfx_fg_entry *slot = &mfx_fg4_cache[victim];
     slot->used = 1;
     slot->failed = (fg4 == nil) ? 1 : 0;
