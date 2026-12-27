@@ -66,6 +66,17 @@ fn full_size(table: &mut [u8]) -> bool {
     true
 }
 
+/// Ultra has all three switches at the full size, so it had no water reflections either: its water gets the size of the
+/// other levels. Nothing unless they are as shipped.
+fn ultra_water(table: &mut [u8]) -> bool {
+    let at = 3 * ROW + HALF_SIZE;
+    let known = table.len() == SIZE && table[at..at + FULL.len()] == FULL;
+    if known {
+        table[at..at + FULL.len()].copy_from_slice(&FULL_BUT_WATER);
+    }
+    known
+}
+
 /// Repairs the three zero-length Ultra GI ranges in the mapped image at `base`
 /// before any title thread runs, and gives every level reflections at the full
 /// size where `WINMAC_FULL_REFLECTIONS=1` asks.
@@ -92,6 +103,9 @@ pub(super) fn install(base: usize, size_of_image: usize) {
     let mut copy = orig.clone();
     if !repair(&mut copy) {
         return;
+    }
+    if ultra_water(&mut copy) {
+        tracing::info!("gi_ultra: Ultra's water reflections at the size of the other levels");
     }
     if winmac_loader::patch_code(base as u64, TABLE as u32, &orig, &copy) {
         tracing::info!("gi_ultra: repaired three zero-length Ultra GI ranges at title+{TABLE:#x}");
@@ -168,6 +182,19 @@ mod tests {
             assert!(!full_size(&mut odd) && odd == before, "{at:#x}");
         }
         assert!(!full_size(&mut table[..SIZE - 1]));
+    }
+
+    #[test]
+    fn ultras_water_gets_the_size_of_the_other_levels() {
+        let mut table = fixture();
+        assert!(!ultra_water(&mut table) && table == fixture(), "not the shipped switches");
+        table[3 * ROW + HALF_SIZE..][..12].copy_from_slice(&FULL);
+        let shipped = table;
+        assert!(ultra_water(&mut table));
+        let changed: Vec<_> = (0..SIZE).filter(|&at| table[at] != shipped[at]).collect();
+        assert_eq!((changed, table[3 * ROW + HALF_SIZE + 8]), (vec![3 * ROW + HALF_SIZE + 8], 1));
+        assert!(!ultra_water(&mut table), "once");
+        assert!(!ultra_water(&mut table[..SIZE - 1]));
     }
 
     #[test]
