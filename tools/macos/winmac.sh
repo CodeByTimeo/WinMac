@@ -91,6 +91,13 @@ if [ "${WINMAC_GPU:-}" != metal ]; then
         exit 1
     }
 fi
+# Apple's /usr/bin/python3 (benchmark.py) hands these three on, a start from the app or a shell does not. The build starts
+# over when they change, so going from a benchmark to playing built winmac.exe again. Values of your own stay.
+[ "${CPATH:-}" != /usr/local/include ] || unset CPATH
+[ "${LIBRARY_PATH:-}" != /usr/local/lib ] || unset LIBRARY_PATH
+if [ -n "${SDKROOT:-}" ] && [ "$SDKROOT" = "$(env -u SDKROOT xcrun --show-sdk-path 2> /dev/null)" ]; then
+    unset SDKROOT
+fi
 # The 64-thread argument clamp is compiled at build time with a native DXC on PATH
 # or with the DXC that D3DMetal ships: CrossOver's own compiler refuses it, and
 # without it the one-thread form runs instead. A WINMAC_HELPER_DXC already set wins.
