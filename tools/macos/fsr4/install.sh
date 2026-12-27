@@ -69,6 +69,12 @@ if [ -d "$root/src" ]; then
         exit 1
     fi
 else
+    # An empty folder may stand there; in another one the release would land beside what it holds, where nothing looks.
+    rmdir "$root" 2>/dev/null || true
+    if [ -e "$root" ]; then
+        echo "fsr4: $root is there and is not the port: name an empty or a new folder in WINMAC_FSR4_ROOT" >&2
+        exit 1
+    fi
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     echo "fsr4: downloading the port's v$port release ($size MB) into $root"
@@ -134,16 +140,17 @@ passed=0
 smoke_arch=x86_64
 if [ "$cc" != none ] && [ ! -x "$cc" ] && [ -x "$arm64_cc" ]; then smoke_arch=arm64; fi
 for mode in $modes; do
-    if WINMAC_BRIDGE_ARCH="$smoke_arch" WINMAC_FSR4_ROOT="$root" WINMAC_FSR4=1 WINMAC_FSR4_MODE="$mode" sh "$here/smoke.sh" >/dev/null 2>"$repo/target/fsr4-smoke.log"; then
+    log=$repo/target/fsr4-smoke-$mode.log
+    if WINMAC_BRIDGE_ARCH="$smoke_arch" WINMAC_FSR4_ROOT="$root" WINMAC_FSR4=1 WINMAC_FSR4_MODE="$mode" sh "$here/smoke.sh" >/dev/null 2>"$log"; then
         echo "fsr4: $mode runs on this GPU"
         passed=$((passed + 1))
     else
-        echo "fsr4: $mode failed its check (target/fsr4-smoke.log); MetalFX temporal upscales if it is chosen" >&2
+        echo "fsr4: $mode failed its check (target/fsr4-smoke-$mode.log); MetalFX temporal upscales if it is chosen" >&2
     fi
 done
 if [ "$passed" = 0 ]; then
     # Nothing to switch to: say why instead of building a bridge and calling it ready.
-    tail -n 5 "$repo/target/fsr4-smoke.log" >&2 || true
+    tail -n 5 "$log" >&2 || true
     echo "fsr4: no model passed its check on this Mac, so FSR 4 is not set up; MetalFX temporal upscales as before" >&2
     exit 1
 fi
