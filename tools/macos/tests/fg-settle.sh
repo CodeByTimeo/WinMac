@@ -949,6 +949,10 @@ static void thirds(id<MTL4CommandQueue> q, id<MTL4CommandAllocator> al, id<MTL4C
     for (int k = 0; k < 200; k++) @autoreleasepool { pair(q, al, cb, at, numbers, done, (Pair){ pic[1 + (k & 1)], pic[2 - (k & 1)], ui, depth[1], motion[1], NO, NO }, out[0], out[1]); }
     printf("fg-settle: 200 pairs: %lld KiB more\n", ((long long)device.currentAllocatedSize - (long long)held) / 1024);
     assert(device.currentAllocatedSize <= held + (1 << 20));
+    // Without the pipelines for the thirds the middle one stays.
+    fg_settle_third_pso[1] = nil;
+    fg_settle_check_thirds();
+    assert(fg_settle_third_failed && !fg_settle_third_pso[0] && fg_settle_pso && fg_settle_layered_pso);
 #undef READ
 #undef BOX
 #undef HUD

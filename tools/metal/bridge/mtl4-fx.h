@@ -627,6 +627,7 @@ static BOOL fg_project_encode_mtl4(
                      || !fg_project_match(dst2, fmt, outW, outH, read | MTLTextureUsageShaderWrite))))
         return NO;
     if (!fg_project_init(device, depth, mv) || (settle && !fg_flow_init(outW, outH, w * h))) return NO;
+    if (dst2 && !fg_settle_third_pso[layered]) return NO;
     mtl4_fg_project_sync_residency();
 
     valid = valid && fg_project_previous.w == w && fg_project_previous.h == h
@@ -1191,7 +1192,7 @@ static BOOL present_mtl4_body_impl(
                             // Two made pictures come from the settle step only, and only one from anything else.
                             static id<MTLTexture> out2;
                             static u64 out2_w, out2_h, out2_fmt, out2_usage;
-                            id<MTLTexture> out_c2 = set3 >= 0 && settle && !risky && !reset_fg
+                            id<MTLTexture> out_c2 = set3 >= 0 && settle && !fg_settle_third_failed && !risky && !reset_fg
                                 ? mfx_ensure_private_tex(&out2, &out2_w, &out2_h, &out2_fmt, &out2_usage,
                                                          out_w, out_h, src.pixelFormat, out_u, fg_retain) : nil;
                             if (out_c2) {

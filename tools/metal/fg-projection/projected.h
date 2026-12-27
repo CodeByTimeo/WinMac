@@ -30,6 +30,7 @@ typedef struct {
 _Static_assert(sizeof(FGProjectParams) == 48, "metal motion layout");
 static id<MTLComputePipelineState> fg_project_pso, fg_synthesize_pso, fg_camera_pso, fg_risk_pso;
 static id<MTLComputePipelineState> fg_settle_pso, fg_settle_layered_pso; // nil unless WINMAC_METALFX_FG_SETTLE is on
+static BOOL fg_settle_third_failed; // one picture is made then
 static id<MTLComputePipelineState> fg_settle_third_pso[2]; // the same two for a time other than the middle, with WINMAC_METALFX_FG_FACTOR=3
 static id<MTLComputePipelineState> fg_around_pso; // its helper, there with it
 static id<MTLBuffer> fg_project_map, fg_project_camera;
@@ -55,6 +56,15 @@ static BOOL fg_project_thirds(void)
 {
     const char *e = getenv("WINMAC_METALFX_FG_FACTOR");
     return e && !strcmp(e, "3");
+}
+// The middle picture does not need the two for other times: without them it is made alone.
+static void fg_settle_check_thirds(void)
+{
+    if (!fg_project_thirds() || !fg_settle_pso) return;
+    if (fg_settle_third_pso[0].maxTotalThreadsPerThreadgroup >= 128 && fg_settle_third_pso[1].maxTotalThreadsPerThreadgroup >= 128) return;
+    fprintf(stderr, "winmac_metal: FG factor 3 unavailable: its settle step did not compile, going on with 2\n");
+    fg_settle_third_pso[0] = fg_settle_third_pso[1] = nil;
+    fg_settle_third_failed = YES;
 }
 
 static BOOL fg_project_compile(id<MTLDevice> d)
@@ -415,11 +425,11 @@ static BOOL fg_project_compile(id<MTLDevice> d)
         }
         if (fg_settle_mode() && (!fg_settle_pso || fg_settle_pso.maxTotalThreadsPerThreadgroup < 128 ||
                                  !fg_settle_layered_pso || fg_settle_layered_pso.maxTotalThreadsPerThreadgroup < 128 ||
-                                 (fg_project_thirds() && (fg_settle_third_pso[0].maxTotalThreadsPerThreadgroup < 128 || fg_settle_third_pso[1].maxTotalThreadsPerThreadgroup < 128)) ||
                                  !fg_around_pso || fg_around_pso.maxTotalThreadsPerThreadgroup < 128)) {
             fprintf(stderr, "winmac_metal: FG settle unavailable: %s\n", err.localizedDescription.UTF8String ?: "shape");
             fg_settle_pso = fg_settle_layered_pso = nil;
         }
+        fg_settle_check_thirds();
         if (!fg_risk_pso || fg_risk_pso.maxTotalThreadsPerThreadgroup < 128 ||
             !fg_camera_pso || fg_camera_pso.maxTotalThreadsPerThreadgroup < 128 || !fg_project_pso ||
             !fg_synthesize_pso || fg_project_pso.maxTotalThreadsPerThreadgroup < 128 ||
