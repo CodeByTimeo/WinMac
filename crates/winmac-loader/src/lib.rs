@@ -80,6 +80,8 @@ pub mod texture_records;
 #[cfg(windows)]
 pub mod stale_jobs;
 #[cfg(windows)]
+pub mod empty_reads;
+#[cfg(windows)]
 mod rewrite;
 #[cfg(windows)]
 mod windows;
