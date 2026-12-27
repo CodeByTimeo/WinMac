@@ -7,10 +7,8 @@ on:
     types: [opened, edited]
   issue_comment:
     types: [created, edited]
-  # Runs main's copy of the script, never the pull request's code.
-  pull_request_target:
-    types: [opened, edited]
-  # Comments on a diff: their own event has no write access for a fork's pull request, so they are read every hour.
+  # New pull requests and comments on a diff: their own events have no write access for a fork's pull request, so they
+  # are read every hour. (GitHub blocks pull_request_target on public repositories by default.)
   schedule:
     - cron: '23 * * * *'
   # Older posts. Lists what it would do unless "apply" is ticked.
@@ -46,10 +44,10 @@ jobs:
       - name: This post
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: python3 tools/github/moderate.py event
-      - name: Comments on diffs
+      - name: New pull requests and comments on diffs
         if: github.event_name == 'schedule'
         # Six hours back: scheduled runs can be late or skipped.
-        run: python3 tools/github/moderate.py sweep --only review --apply --since "$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+        run: python3 tools/github/moderate.py sweep --only hourly --apply --since "$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
       - name: Older posts
         if: github.event_name == 'workflow_dispatch'
         env:

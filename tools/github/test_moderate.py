@@ -69,7 +69,13 @@ class Moderate(unittest.TestCase):
         self.assertEqual(path("o/r", {"issue": {"number": 3}, "comment": {"id": 7}}), ("repos/o/r/issues/comments/7", True))
         self.assertEqual(path("o/r", {"comment": {"id": 7, "pull_request_review_id": 1}}), ("repos/o/r/pulls/comments/7", True))
         self.assertEqual(path("o/r", {"issue": {"number": 3}}), ("repos/o/r/issues/3", False))
-        self.assertEqual(path("o/r", {"pull_request": {"number": 4}}), ("repos/o/r/issues/4", False))
+
+    def test_hourly_leaves_issues_and_older_pull_requests(self):
+        new, old = {"created_at": "2026-12-28T09:00:00Z"}, {"created_at": "2026-12-20T09:00:00Z"}
+        self.assertTrue(moderate.hourly("pulls/comments", old))
+        self.assertTrue(moderate.hourly("issues", {**new, "pull_request": {}}))
+        self.assertFalse(moderate.hourly("issues", {**old, "pull_request": {}}))
+        self.assertFalse(moderate.hourly("issues", new))
 
 
 if __name__ == "__main__":
