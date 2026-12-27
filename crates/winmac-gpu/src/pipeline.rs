@@ -541,6 +541,7 @@ fn translate(
     container: &[u8],
     options: Option<winmac_shader::emit::Options>,
 ) -> (Result<Translated, String>, bool) {
+    let _wait = crate::stall::scope(crate::stall::Wait::Translate);
     let mut options = options.or_else(|| ray_clean_options(stage, container)).unwrap_or_else(crate::shader_cache::runtime_options);
     // Here and not in `shader_cache.rs`: that file's text is part of every translation's key.
     if options.halves_local && crate::mac_switches::halves_local_for(container) {
@@ -756,7 +757,10 @@ pub(crate) fn translate_linked(
             .as_ref()
             .map(|pair| (pair.mesh.clone(), pair.pixel.clone()));
     }
-    let options = crate::shader_cache::runtime_options();
+    // Per program, as in `host_shader_with`.
+    let options = crate::legacy_mul::options_for(crate::shader_cache::runtime_options(), || {
+        [Some(ms.full_hash), ps.map(|p| p.full_hash)]
+    });
     let (translated, from_cache) = crate::shader_cache::host_linked(
         &ms.full_hash,
         ps.map(|p| &p.full_hash),
@@ -1499,6 +1503,9 @@ fn read_stream(
     // pipelines get no depth write.
     #[cfg(any(windows, target_os = "macos"))]
     no_depth_write::apply(&shaders, &mut graphics);
+    // The depth bias of draws into 16-bit depth with stencil (`WINMAC_DEPTH16_BIAS`, off by default).
+    #[cfg(any(windows, target_os = "macos"))]
+    depth16_bias::apply(&mut graphics);
     (shaders, graphics)
 }
 
@@ -1521,6 +1528,8 @@ static FUNCTIONS: Table<24> = {
 
 #[cfg(windows)]
 mod builder;
+#[cfg(any(windows, target_os = "macos"))]
+mod depth16_bias;
 #[cfg(target_os = "macos")]
 pub(crate) mod d3d12_types;
 #[cfg(any(windows, target_os = "macos"))]
@@ -1555,6 +1564,8 @@ pub(crate) fn take_pending_skips() -> u64 {
 }
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod no_depth_write;
+#[cfg(windows)]
+mod once;
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod screen;
