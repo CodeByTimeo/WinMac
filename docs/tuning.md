@@ -419,6 +419,7 @@ If memory is tight or textures turn to coloured noise:
 | `WINMAC_FSR4_MODE` | `lite` | The FSR 4 model: `lite` (4.1.2 INT8 Lite), `lite-pixfix` (Lite with the port's pixelization fix), `full` (the 4.1.1 model), `full-exact` (the same with exact math), `full-lossy` (the 4.1.1 model on fewer frames), and with the port's v4.7 release `lite-rg` and `full-rg` (Lite and the 4.1.1 model on the port's reduced grid, which is lossy and not yet played here). The full models cost more GPU time |
 | `WINMAC_FSR4_KERNELS` | (empty) | On M3 and M4 (Apple family 9) FSR 4 runs WinMac's version of the port's simdgroup kernels: the same output byte for byte in less GPU time (`full` 5.89 to 5.05 ms, measured on an M4 Pro with 16 GPU cores only). `port` runs the port's own; `winmac` runs these on M1 and M2 (families 7 and 8) too, where they are not measured. M5 uses neither |
 | `WINMAC_METALFX_FG` | `1` | MetalFX frame generation; `0` off |
+| `WINMAC_METALFX_FG_FACTOR` | `2` | `3` makes two frames between every two rendered ones: 90 shown from 30 rendered. With `WINMAC_METALFX_FG_SETTLE=1` on the Metal 4 presenter; without them, and for a frame after a cut, one frame is made as with `2`. Measured on Apple family 10 (M5 Pro) only. It shows the rendered frame about 11 ms later than `2`. See [Two generated frames](#two-generated-frames-3x). |
 | `WINMAC_METALFX_FG_SPACING` | `1` on Apple family 10 (M5), `0` on other GPUs | Targets half the smoothed render interval, with feedback from actual drawable presentation times. Feedback starts at 46 ms per rendered frame and stops below 42 ms. When the GPU needs less than 85% of the interval, spacing is left out for 30 frames, about once a minute, and stays off if the frames then come faster: before, its own delay could hold 35 ms frames at 50 ms. Requests stay within 4–35 ms. A longer delay may increase latency or expose interpolation artifacts. `0` goes back to the fixed delay. On an M4 Max (#250) it held pacing at 50 ms / 20 fps, so other GPUs keep it off unless it is set to `1`. |
 | `WINMAC_METALFX_FG_ON_STEP` | off | `1`, with `WINMAC_FRAME_RATE` at a rate whose frames are whole steps of 120 Hz (30, 40, 60) and `WINMAC_MTL4_PRESENT_WHEN_DONE=1`: made pictures keep their step of the screen. The limit and the screen run alike, so frames that are ready close to a step stay close to it, and pictures stand 8 and 25 ms in place of 16.7 for as long as that lasts; which drive gets it is chance. A made picture then goes up a whole frame after the last one though it was ready sooner, and moves a step forward again when four frames in a row had that step and a millisecond to spare. `ab`: on and off by turns of eight seconds, to compare. Measured on Apple family 10 (M5 Pro) only, at 30 fps with made frames, on and off within one drive downtown: pairs 33.3 ms apart 71 -> 96 % by night and 83 -> 91 % by day, from ready to the screen 20.0 -> 24.8 and 21.7 -> 23.3 ms. |
 | `WINMAC_METAL_DRAWABLE` | the window's size | `game`: the window's drawable has no more pixels than the game's picture, and macOS scales it to the window. For full screen on a 4K display with a smaller output size (#453, reported on Apple family 10; not measured here). The picture and the frame-rate display may look softer. `<W>x<H>` forces a size. |
@@ -679,6 +680,29 @@ In the synthetic 110×30 pixel motion case, mean absolute error over the reflect
 region fell from 90.6 to 41.5 on a scale of 1023 compared with scene separation alone.
 This measures a drawn pattern, not gameplay or FPS. `sh tools/macos/tests/fg-settle.sh`
 also checks a receding plane, drifting reflections and repeating lane marks.
+
+### Two generated frames (3X)
+
+`WINMAC_METALFX_FG_FACTOR=3 WINMAC_FRAME_RATE=30` in front of a launcher shows 90 frames a second from 30 rendered ones. Applies to: Apple family 10, measured on a 24 GB M5 Pro only. Off unless set. A frame-rate limit saved in F10 wins over the variable. Frame generation can still be switched off and on during play.
+
+MetalFX makes the middle frame only, so both are made by the settle step (`WINMAC_METALFX_FG_SETTLE=1`), which now takes the time of the frame: motion is linear in time, a camera's turn follows its arc, and where both rendered frames show the same thing the nearer one counts for more. With `2` the step makes the same bytes at the same GPU time as before (`sh tools/macos/tests/fg-settle-same.sh <commit>`).
+
+A layer has three drawables at most, one of them on the screen, so the three pictures of a frame are drawn into textures and a thread presents each at its time (`tools/metal/bridge/fg-triple.h`). Two frames are under way at most.
+
+1080p output, Balanced, the short Rush Hour scene, one run each, on mains power:
+
+| | `2` | `3` |
+|---|---|---|
+| Rendered / shown a second | 30.0 / 60.0 | 30.0 / 90.0 |
+| GPU time a rendered frame | 24.8 ms | 27.6 ms |
+| of it making frames, median / 95 % | 2.9 / 3.7 ms | 4.7 / 6.1 ms |
+| Rendered frame from the end of `present()` to the screen, median / 95 % | 40 / 41 ms | 51 / 57 ms |
+
+- **The steps are not even.** The built-in display moves in steps of 1/240 s and cannot show 90 a second evenly: frames stand 8.3 and 16.7 ms, or 8.3 and 12.5 ms.
+- **Use a limit the Mac holds.** On battery the same scene fell to 27 to 29 rendered frames in two runs.
+- HDR10 ran without GPU errors; its pictures were not compared. `RAYS=compute` and `RAYS=1`, external displays and other chips were not tried.
+
+`WINMAC_PACE_32=1` logs when each frame reached the display, and `tools/macos/fg-cadence.py <log>` reads it.
 
 ### Switching frame generation during play
 
