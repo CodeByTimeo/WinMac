@@ -270,6 +270,9 @@ mod shader_replace;
 pub mod postfx;
 // `WINMAC_FULL_REFLECTIONS`; plain std, so its test runs everywhere.
 pub mod full_reflections;
+// `WINMAC_FULL_SUN_SHADOWS`; plain std, so its tests run everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod sun_shadows;
 // `WINMAC_PRO_LOOK`; plain std, so its tests run everywhere.
 pub mod pro_look;
 pub mod photo;

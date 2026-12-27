@@ -857,6 +857,9 @@ struct Pipeline {
     /// bits, 0 for nothing (always while the stand-in is off).
     #[cfg(windows)]
     ambient: u8,
+    /// Which of the programs that work out the sun's shadow for every other pixel it is ([`crate::sun_shadows`]); 0: none.
+    #[cfg(windows)]
+    half_sun: u8,
     /// Which ray passes `WINMAC_RAY_SKIP` leaves out it is, by bits
     /// ([`ray_pass_left_out`]): 0 for none (always while it is off, unless
     /// `WINMAC_AB` flips it: then what either side leaves out; and for the
@@ -1310,6 +1313,11 @@ fn hand_out(
     #[cfg(windows)]
     let wind_step = crate::wind_steps::keep().is_some()
         && shaders.iter().any(|s| s.hash.starts_with(crate::wind_steps::PROGRAM));
+    #[cfg(windows)]
+    let (half_sun, sun) = match &shaders[..] {
+        [s] if s.stage == "compute" => (crate::sun_shadows::half(&s.hash), Some(s.hash.clone())),
+        _ => (0, None),
+    };
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
         packet: [0; 8],
@@ -1322,6 +1330,8 @@ fn hand_out(
         #[cfg(windows)]
         ambient,
         #[cfg(windows)]
+        half_sun,
+        #[cfg(windows)]
         ray_pass,
         #[cfg(windows)]
         alpha_light,
@@ -1330,7 +1340,29 @@ fn hand_out(
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
-    object::hand_out(PIPELINE, pipeline, iid, &PIPELINE_IIDS, out)
+    let result = object::hand_out(PIPELINE, pipeline, iid, &PIPELINE_IIDS, out);
+    #[cfg(windows)]
+    if let (Some(hash), true) = (sun, result >= 0 && !out.is_null()) {
+        // SAFETY: just handed out there.
+        let made = unsafe { *out };
+        crate::sun_shadows::note(&hash, made as usize, || {
+            object::add_ref(made);
+        });
+    }
+    result
+}
+
+/// `this`, or the title's pipeline that works out the sun's shadow for every pixel in its place, once that one can run
+/// ([`crate::sun_shadows`]).
+#[cfg(windows)]
+pub(crate) fn whole_sun(this: This) -> This {
+    if this.is_null() {
+        return this;
+    }
+    match crate::sun_shadows::instead(pipeline(this).half_sun) {
+        Some(p) if metal_pipeline(p as This).is_some() => p as This,
+        _ => this,
+    }
 }
 
 /// Device method.

@@ -3016,6 +3016,7 @@ pub(crate) fn temporal_upscale(list: This, desc: &crate::external::TemporalUpsca
 
 fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
     with(this, |r| {
+        r.pipeline = crate::pipeline::whole_sun(r.pipeline as This) as usize;
         if held_back(r.pipeline as This) {
             return;
         }
@@ -4337,6 +4338,9 @@ impl Recording {
             }
         };
         let widest = crate::indirect::widest();
+        if kind == 2 {
+            self.pipeline = crate::pipeline::whole_sun(self.pipeline as This) as usize;
+        }
         if kind == 2 && held_back(self.pipeline as This) {
             return true;
         }
