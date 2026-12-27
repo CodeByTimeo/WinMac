@@ -16,6 +16,7 @@
 //! misses (untracked memory) is not uploaded.
 
 mod assist;
+pub(crate) mod here;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -1477,7 +1478,7 @@ fn detile_work_lpt(work: Vec<DirtyWork>, stream: &mut Stream) -> Vec<Staging> {
     if work.is_empty() {
         return Vec::new();
     }
-    if work.len() >= 2 {
+    if !here::stays(&work) {
         let workers = work.len().min(rayon::current_num_threads().clamp(2, 8));
         let weights: Vec<u64> = work
             .iter()
@@ -1575,7 +1576,7 @@ pub(crate) fn refresh_untried(frame: u64, stream: &mut Stream) -> Vec<Staging> {
     if upload_assist_untried_on() {
         return detile_work_lpt(work, stream);
     }
-    if work.len() >= 2 {
+    if !here::stays(&work) {
         let workers = work.len().min(rayon::current_num_threads().clamp(2, 8));
         let mut buckets: Vec<Vec<&DirtyWork>> = (0..workers).map(|_| Vec::new()).collect();
         for (i, dw) in work.iter().enumerate() {
