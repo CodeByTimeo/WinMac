@@ -307,7 +307,7 @@ int main(void)
         id<MTLLibrary> lib = [d newLibraryWithSource:projection() options:nil error:nil];
         if (still_car(d, lib)) return 1;
         if (@available(macOS 26.0, *)) {
-            if (![d supportsFamily:(MTLGPUFamily)1010]) return 0;
+            if (![d supportsFamily:(MTLGPUFamily)1009]) return 0;
             if (divisions(d)) return 1;
             for (int k = 0; k < 5; ++k)
                 for (int speed = 40; speed <= 120; speed += 40) @autoreleasepool {
