@@ -29,6 +29,7 @@ mod effects_at_source;
 mod prebuild;
 #[cfg(windows)]
 mod rain;
+mod probe_spacing;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rain_volume;
 mod replay;
