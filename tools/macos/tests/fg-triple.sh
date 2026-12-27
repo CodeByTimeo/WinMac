@@ -139,6 +139,19 @@ int main(void) { @autoreleasepool {
     double from = CACurrentMediaTime(); fg3_drain(); double took = CACurrentMediaTime() - from; printf("drained in %.3f s\n", took); assert(took > 0.05 && took < 0.19);
     fg3_used = 1; atomic_store(&fg3_showing, 1);
     from = CACurrentMediaTime(); fg3_drain(); took = CACurrentMediaTime() - from; assert(took > 0.19 && took < 1);
+    // A frame that waits for a GPU that hangs, and a drawable that does not come: neither holds the ordinary way up, and
+    // neither is shown after it has taken over.
+    atomic_store(&fg3_showing, 0); layer->asked = 0;
+    set = fg3_take(); w = fg3_sets[set].writes;
+    fg3_writes(w); fg3_submit(set, 2, ev, 99, 20, dt, 6, NO);
+    from = CACurrentMediaTime(); fg3_drain(); took = CACurrentMediaTime() - from; assert(took < 0.35);
+    idle(); assert(CACurrentMediaTime() - from < 0.5 && !layer->asked); fg3_written(w, NO);
+    layer->slow = 600000;
+    set = fg3_take(); w = fg3_sets[set].writes;
+    fg3_submit(set, 2, ev, 3, 5, dt, 7, YES);
+    from = CACurrentMediaTime(); fg3_drain(); took = CACurrentMediaTime() - from; assert(took < 0.35);
+    idle(); assert(layer->asked == 1 && !atomic_load(&fg3_showing)); layer->slow = 0;
+    set = fg3_take(); assert(set >= 0); fg3_submit(set, 2, ev, 3, 5, dt, 8, YES); idle(); assert(layer->asked == 4); // and on again
     // Copies that fail: a new queue twice, then the ordinary way.
     NSError *bad = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorTimeout userInfo:nil];
     for (int i = 0; i < 3; i++) { assert(fg3_on()); id q = fg3_queue; fg3_copy_failed(bad); idle(); assert(fg3_queue && fg3_queue != q); }
@@ -150,6 +163,8 @@ OBJC
 WINMAC_METALFX_FG_FACTOR=3 MTL_DEBUG_LAYER=1 "$tmp/line"
 # Two pictures between two real ones have to reach the presenter by the switch alone, and one stays the default.
 grep -q 'fg3_on() && mfx_fg_enabled' tools/macos/metal-bridge.sh
+# No set to be had: the frame goes the ordinary way and is not lost.
+grep -q 'if (triple && set3 < 0) { triple = NO; fg3_drain(); }' tools/macos/metal-bridge.sh
 grep -q 'dst2 ? 1.0f / 6.0f : 0.0f' tools/metal/bridge/mtl4-fx.h
 if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 26 ]; then echo 'FG factor 3: clock only (macOS 26 or newer for the rest)'; exit 0; fi
 pids=

@@ -2392,7 +2392,7 @@ static NTSTATUS present(void *p)
             && mtl4_cmd_active() && mtl4_fx_enabled() && !replay_request(a->frame) && !frame_levels_on();
         if (!triple) fg3_drain();
         int set3 = triple ? fg3_take() : -1;
-        if (triple && set3 < 0 && fg3_bad) { triple = NO; fg3_drain(); }
+        if (triple && set3 < 0) { triple = NO; fg3_drain(); }
         id<CAMetalDrawable> drawable_interp = want_fg && !triple ? [layer nextDrawable] : nil;
         u64 before_real = before_fg && want_fg ? now_ns() : before_fg;
         id<CAMetalDrawable> drawable = triple ? nil : [layer nextDrawable];

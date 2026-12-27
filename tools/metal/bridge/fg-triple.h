@@ -67,6 +67,8 @@ static MTLPixelFormat fg3_copy_format;
 static FG3Clock fg3_clock;    // the line's
 static int fg3_used;          // the presenting thread's
 static _Atomic int fg3_bad;   // the ordinary way from now on
+static _Atomic int fg3_turn;    // goes up when the ordinary way does not wait any longer: older frames are not shown
+static os_unfair_lock fg3_hand = OS_UNFAIR_LOCK_INIT; // held to change it, and from its check to the present
 static _Atomic int fg3_showing; // drawables given to the display and not shown yet
 static int fg3_now = -1;      // the set of the frame being presented, under submit_lock; -1: the ordinary way
 static BOOL fg3_sent;         // with it: the set is the line's now
@@ -157,12 +159,13 @@ static BOOL fg3_init(MTLPixelFormat format)
 
 // A set of three textures of the layer's size, or -1. Waits for one as the ordinary way waits for a drawable, and holds
 // the title back in the same way: two frames are under way at most. Not under submit_lock.
+static void fg3_drain(void);
 static int fg3_take(void)
 {
     CGSize size = layer.drawableSize;
     MTLPixelFormat format = layer.pixelFormat;
     if (size.width < 1 || size.height < 1) return -1;
-    if (fg3_copy_format != format && fg3_used) dispatch_sync(fg3_line, ^{});
+    if (fg3_copy_format != format) fg3_drain();
     if (!fg3_init(format)) return -1;
     if (dispatch_semaphore_wait(fg3_free, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) return -1;
     int set = 0;
@@ -195,13 +198,20 @@ static int fg3_take(void)
 }
 
 // The ordinary way takes over (frame generation switched off, a replay): what is under way is shown first. Not for ever: a
-// covered window's drawables may never be reported.
+// covered window's drawables may never be reported, and a frame may wait for a GPU that hangs. After 200 ms those are dropped.
 static void fg3_drain(void)
 {
     if (!fg3_used) return;
     fg3_used = 0;
-    dispatch_sync(fg3_line, ^{ fg3_clock = (FG3Clock){0}; });
-    for (int ms = 0; ms < 200 && atomic_load(&fg3_showing) > 0; ms++) usleep(1000);
+    const double until = CACurrentMediaTime() + 0.2;
+    dispatch_semaphore_t idle = dispatch_semaphore_create(0);
+    dispatch_async(fg3_line, ^{ fg3_clock = (FG3Clock){0}; dispatch_semaphore_signal(idle); });
+    if (dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC))) {
+        os_unfair_lock_lock(&fg3_hand);
+        atomic_fetch_add(&fg3_turn, 1);
+        os_unfair_lock_unlock(&fg3_hand);
+    }
+    while (atomic_load(&fg3_showing) > 0 && CACurrentMediaTime() < until) usleep(1000);
 }
 
 // The set's pictures are drawn once `ev` reaches `value`. `made`: 0 to 2 of them were made. Never waits.
@@ -209,11 +219,16 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
 {
     BOOL trace = pace_on();
     WinMacFG3Writes *writes = fg3_sets[set].writes;
+    const int turn = atomic_load(&fg3_turn);
     fg3_written(writes, NO); // (the frame's own hold: all its command buffers are counted now)
     dispatch_async(fg3_line, ^{
         @autoreleasepool {
             // The event first, then the writes: they are told a moment later, or never when a queue was given up.
-            if (![ev waitUntilSignaledValue:value timeoutMS:(u64)limit_s * 1000ull]
+            const double until = CACurrentMediaTime() + limit_s;
+            BOOL drawn = NO;
+            while (!drawn && atomic_load(&fg3_turn) == turn && CACurrentMediaTime() < until)
+                drawn = [ev waitUntilSignaledValue:value timeoutMS:20];
+            if (!drawn || atomic_load(&fg3_turn) != turn
                 || dispatch_semaphore_wait(writes->done, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC))) {
                 static int said;
                 if (said++ < 8) fprintf(stderr, "winmac_metal: FG factor 3: frame %llu was not done and is not shown\n", frame);
@@ -232,14 +247,15 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
             fg3_plan(&fg3_clock, ready, dt, count, due);
             if (trace) fprintf(stderr, "pace32 triple frame=%llu made=%d ready_ns=%llu due_ns=%llu dt_us=%.0f\n",
                                frame, made, (u64)(ready * 1e9), (u64)(due[count - 1] * 1e9), dt * 1e6);
-            id<MTLCommandBuffer> last = nil;
             BOOL handed = NO;
             for (int i = 0; i < count; i++) @autoreleasepool {
                 BOOL real = i == count - 1;
                 if (!real && fg3_stale(CACurrentMediaTime(), due[i], dt, count)) continue;
                 id<CAMetalDrawable> d = [layer nextDrawable];
                 if (!d) break; // hidden or minimised: a second has gone by
-                if (!real && fg3_stale(CACurrentMediaTime(), due[i], dt, count)) continue; // (the wait for it was too long)
+                os_unfair_lock_lock(&fg3_hand);
+                if (atomic_load(&fg3_turn) != turn) { os_unfair_lock_unlock(&fg3_hand); break; } // the ordinary way has taken over
+                if (!real && fg3_stale(CACurrentMediaTime(), due[i], dt, count)) { os_unfair_lock_unlock(&fg3_hand); continue; } // (the wait for it was too long)
                 MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
                 pass.colorAttachments[0].texture = d.texture;
                 pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -251,7 +267,9 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                 [e endEncoding];
                 if (trace) pace_display(d, frame, real ? 0 : i + 1);
+                fg3_writes(writes); // (a copy holds the textures as a write does)
                 [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+                    fg3_written(writes, NO);
                     if (done.error) fg3_copy_failed(done.error);
                     if (real) fg3_give_back(set);
                 }];
@@ -259,13 +277,12 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 [d addPresentedHandler:^(id<MTLDrawable> shown) { (void)shown; atomic_fetch_sub(&fg3_showing, 1); }];
                 [cb presentDrawable:d atTime:due[i]];
                 [cb commit];
-                last = cb;
+                os_unfair_lock_unlock(&fg3_hand);
                 handed = real;
             }
             if (!handed) {
-                [last waitUntilCompleted];
                 fg3_clock = (FG3Clock){0};
-                fg3_give_back(set);
+                fg3_give_up(set);
             }
         }
     });
