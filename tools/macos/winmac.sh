@@ -106,7 +106,8 @@ if [ $PREBUILT = 0 ] && [ -z "${WINMAC_HELPER_DXC:-}" ]; then
             "$(dirname "$WINE")/../lib/external/D3DMetal.framework/Versions/A/Resources/libdxcompiler.dylib" \
             "$ROOT/target/wine-cx/lib/external/D3DMetal.framework/Versions/A/Resources/libdxcompiler.dylib" \
             "$HOME/Library/Caches/winmac-macos/target/wine-cx/lib/external/D3DMetal.framework/Versions/A/Resources/libdxcompiler.dylib"; do
-            [ -f "$cand" ] && { DXC_LIB="$cand"; break; }
+            # Written one way whichever Wine runs: the build starts over when the text of the path changes.
+            [ -f "$cand" ] && { DXC_LIB="$(cd "$(dirname "$cand")" && pwd -P)/${cand##*/}"; break; }
         done
     fi
     if [ -n "${DXC_LIB:-}" ] && [ -f "$DXC_LIB" ]; then
