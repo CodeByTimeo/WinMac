@@ -63,10 +63,15 @@ if [ -z "$archive" ]; then
         # Goes on where a stopped download was. The percentage is read from the file as it grows.
         curl -fsSL --retry 3 -C - -o "$archive.part" "$base/$name" &
         pid=$!
+        shown=
         while kill -0 $pid 2>/dev/null; do
             sleep 1
             now=$(stat -f %z "$archive.part" 2>/dev/null || echo 0)
-            [ "$size" -le 0 ] || echo "PROGRESS $((now * 100 / size))"
+            [ "$size" -gt 0 ] || continue
+            # Only a new number: the app reads the end of the log, and the STEP line has to stay in it.
+            percent=$((now * 100 / size))
+            [ "$percent" = "$shown" ] || echo "PROGRESS $percent"
+            shown=$percent
         done
         wait $pid || fail "The download stopped. Start again, it goes on where it was."
         mv -f "$archive.part" "$archive"

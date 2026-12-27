@@ -81,6 +81,13 @@ chmod +x "$tmp/bin/curl"
 cp "$tmp/two.tar.xz" "$tmp/www/WinMac-engine-v9.8.7.tar.xz"; rm -rf "${HOME:?}/Library"
 run && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "a download without a known size"; }
 rm "$tmp/bin/curl"
+# A slow download: each percentage once, or the lines push the step out of the end of the log that the app reads.
+printf '#!/bin/sh\nif [ "$4" = -C ]; then head -c 200 "${8#file://}" > "$7"; sleep 4; fi\nexec /usr/bin/curl "$@"\n' > "$tmp/bin/curl"
+chmod +x "$tmp/bin/curl"
+rm -rf "${HOME:?}/Library"
+run && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "a slow download"; }
+rm "$tmp/bin/curl"
+grep -q '^PROGRESS' "$tmp/log" && [ -z "$(grep '^PROGRESS' "$tmp/log" | uniq -d)" ] || { cat "$tmp/log"; fail "a percentage was printed twice"; }
 rm "$HOME"/Downloads/*.dmg
 ! run --archive "$tmp/one.tar.xz" || fail "no toolkit"
 grep -q 'Game Porting Toolkit' "$tmp/log" || fail "toolkit message"
