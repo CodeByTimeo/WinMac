@@ -5,6 +5,9 @@
 
 mod camera_turn;
 mod census;
+// The main characters' network in two GPU jobs (`WINMAC_CHARACTER_GRAPH`).
+#[cfg_attr(not(windows), allow(dead_code))]
+mod character_graph;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod code_sites;
 #[cfg_attr(not(windows), allow(dead_code))]
