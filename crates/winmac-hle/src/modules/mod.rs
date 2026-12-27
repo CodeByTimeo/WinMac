@@ -33,6 +33,8 @@ pub mod net;
 #[cfg(windows)]
 pub mod frame_waits;
 pub mod sleep_direct;
+#[cfg(windows)]
+mod read_ahead;
 pub mod read_stats;
 pub mod rpcrt4;
 pub mod speech;
