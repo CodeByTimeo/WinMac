@@ -1692,10 +1692,12 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                 M4_END_CE4();
                 BOOL will_split = mtl4_pass_has_inpass_split(w, at + len, a->words) ? YES : NO;
                 MTL4RenderPassDescriptor *rpd4 = mtl4_make_render_pass_desc(o, NO, will_split);
+                const uint32_t survey = tile_survey() ? tile_kind(o, w, at + len, a->words) : 0;
+                tile_set(rpd4, survey ? survey & 3 : tile_kinds_side(o, w, at + len, a->words));
                 if (gt4_heap && gt_n < GT_MAX) {
                     [cb4 writeTimestampIntoHeap:(id<MTL4CounterHeap>)gt4_heap atIndex:(NSUInteger)(2 * gt_n)];
                     gt_cur = &gt_rec[gt_n]; memset(gt_cur, 0, sizeof(*gt_cur)); M4_GT_PRE();
-                    gt_cur->kind = 1; gt_cur->w = (uint32_t)o[48]; gt_cur->h = (uint32_t)o[49];
+                    gt_cur->kind = 1; gt_cur->w = (uint32_t)o[48]; gt_cur->h = (uint32_t)o[49]; gt_cur->survey = survey;
                 } else {
                     gt_cur = NULL;
                 }
