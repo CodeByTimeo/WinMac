@@ -82,6 +82,8 @@ pub mod stale_jobs;
 #[cfg(windows)]
 pub mod empty_reads;
 #[cfg(windows)]
+pub mod first_level;
+#[cfg(windows)]
 mod rewrite;
 #[cfg(windows)]
 mod windows;
