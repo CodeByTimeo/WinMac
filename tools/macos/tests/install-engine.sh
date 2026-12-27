@@ -84,6 +84,13 @@ rm "$tmp/bin/mv"
 clean
 run --archive "$tmp/one.tar.xz" --replace && [ "$(mark)" = one ] || { cat "$tmp/log"; fail "--replace"; }
 [ "$(cat "$root/target/built-from-source/wine-cx/mark")" = mine ] || fail "the engine built here was not kept"
+# A stop when the new engine runs and the old one is not moved to its place yet: too late to stop, both stay.
+rm "$root/target/engine/engine.json"; echo second > "$root/target/wine-cx/mark"
+printf '#!/bin/sh\nkill -TERM $PPID\nsleep 1\nexec /bin/date "$@"\n' > "$tmp/bin/date"
+chmod +x "$tmp/bin/date"
+run --archive "$tmp/two.tar.xz" --replace || { cat "$tmp/log"; fail "a late stop ended the install"; }
+rm "$tmp/bin/date"
+[ "$(cat "$root"/target/built-from-source-*/wine-cx/mark)" = second ] && [ "$(mark)" = two ] || fail "a late stop lost the engine built here"
 
 # The download: checked against its checksum, and used again from the cache.
 mkdir "$tmp/www"; cp "$tmp/two.tar.xz" "$tmp/www/WinMac-engine-v9.8.7.tar.xz"

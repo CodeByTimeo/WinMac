@@ -54,7 +54,10 @@ put_back() {
 }
 cleanup() {
     trap '' INT TERM HUP
-    [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
     [ -z "$undo" ] || put_back
     hdiutil detach -quiet "$inner" 2>/dev/null || true
     hdiutil detach -quiet "$outer" 2>/dev/null || true
@@ -132,6 +135,8 @@ if ! tools/macos/winmac.sh --version; then
     put_back
     fail "The engine did not start on this Mac. Nothing was changed. The lines above say more."
 fi
+# From here to the end no stop: until it is moved, the old engine exists only in $work.
+trap '' INT TERM HUP
 undo=
 if [ $built = yes ]; then
     kept=target/built-from-source
