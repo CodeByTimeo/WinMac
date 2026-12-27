@@ -20,6 +20,21 @@ fsr_stale() {
     done
     return 1
 }
+# Builds target/$fsr_dir again, against the runtime folder it was built against before.
+fsr_build() {
+    local root cc arch= dir
+    root=$(cat "$REPO/target/$fsr_dir/fsr4-root" 2>/dev/null) && [ -d "$root/src" ] || return 1
+    cc=$(command -v x86_64-w64-mingw32-gcc)
+    if [ "$WINE_IS_ARM64" = 1 ]; then
+        arch=arm64 cc=
+        for dir in "${WINMAC_LLVM_MINGW:-}" "$REPO/target/llvm-mingw"; do
+            [ -x "$dir/bin/arm64ec-w64-mingw32-clang" ] && { cc="$dir/bin/arm64ec-w64-mingw32-clang"; break; }
+        done
+    fi
+    [ -n "$cc" ] || return 1
+    WINMAC_BRIDGE_ARCH=$arch WINMAC_FSR4_ROOT="$root" WINMAC_BUILD_FSR4=1 \
+        sh "$REPO/tools/macos/metal-bridge.sh" "$REPO/target/$fsr_dir" "$cc" >&2
+}
 WINE_IS_ARM64=0
 if [ "${WINMAC_WINE_ARM64:-0}" = 1 ]; then
     WINE_IS_ARM64=1
@@ -50,8 +65,14 @@ case "${WINMAC_FSR4:-0}" in
             fsr_dll="$REPO/target/$fsr_dir/$fsr_win/winmac_metal.dll"
             fsr_so="$REPO/target/$fsr_dir/$fsr_unix/winmac_metal.so"
             if [ -s "$fsr_dll" ] && fsr_stale "$fsr_dll" "$fsr_so"; then
-                # A bridge older than the program reads the wrong fields (docs/tuning.md, "When something is wrong").
-                echo "repro-native: the FSR 4 bridge is older than its source (sh tools/macos/fsr4/install.sh builds it again); MetalFX temporal upscales" >&2
+                # A bridge older than the program reads the wrong fields (docs/tuning.md, "When something is wrong"), so
+                # build it again.
+                echo "repro-native: the FSR 4 bridge is older than its source: building it again" >&2
+                if fsr_build && ! fsr_stale "$fsr_dll" "$fsr_so"; then
+                    BRIDGE_DIR="$fsr_dir"
+                else
+                    echo "repro-native: the FSR 4 bridge could not be built again (try sh tools/macos/fsr4/install.sh); MetalFX temporal upscales" >&2
+                fi
             elif [ -s "$fsr_so" ] && [ -s "$fsr_dll" ]; then
                 BRIDGE_DIR="$fsr_dir"
             else
