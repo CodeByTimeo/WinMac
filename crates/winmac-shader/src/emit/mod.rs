@@ -1163,6 +1163,10 @@ pub mod clean {
     /// Within a block, a read of a place read before gives that read's
     /// value while nothing is stored between.
     pub const LOADS: u32 = super::bitcode::opt::LOADS;
+    /// Each lane walks the lights its own mask holds.
+    pub const OWN_LIGHTS: u32 = super::bitcode::opt::OWN_LIGHTS;
+    /// With it: also where the title does not test the lane's own bit.
+    pub const OWN_LIGHTS_ALL: u32 = super::bitcode::opt::OWN_LIGHTS_ALL;
     /// Every pass.
     pub const ALL: u32 = super::bitcode::opt::ALL;
 }

@@ -1288,7 +1288,15 @@ pub(crate) fn shader_clean() -> u32 {
     *PASSES.get_or_init(|| {
         let on = std::env::var("WINMAC_SHADER_CLEAN").ok();
         let passes = std::env::var("WINMAC_SHADER_CLEAN_PASSES").ok();
-        let passes = shader_clean_passes(on.as_deref(), passes.as_deref());
+        let mut passes = shader_clean_passes(on.as_deref(), passes.as_deref());
+        // `WINMAC_OWN_LIGHTS=1` (off unless set): in the ray-traced lighting each lane walks the lights its own mask
+        // holds, in the same order, instead of every light any lane of the wave has. Exact. `2`: also in the loops
+        // that add every light of the wave to every lane, which counts on the title's masks being right.
+        match std::env::var("WINMAC_OWN_LIGHTS").as_deref().map(str::trim) {
+            Ok("1") => passes |= winmac_shader::emit::clean::OWN_LIGHTS,
+            Ok("2") => passes |= winmac_shader::emit::clean::OWN_LIGHTS | winmac_shader::emit::clean::OWN_LIGHTS_ALL,
+            _ => {}
+        }
         if passes != 0 {
             tracing::info!(passes, "WINMAC_SHADER_CLEAN=1: translated modules get the clean-up passes");
         }

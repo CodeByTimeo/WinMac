@@ -58,6 +58,7 @@ mod meet;
 #[cfg(test)]
 mod meet_tests;
 mod need;
+mod own_lights;
 mod same;
 
 use super::{
@@ -83,11 +84,18 @@ pub const TABLES: u32 = 32;
 pub const NEED: u32 = 64;
 /// Meetings of the thread group at a barrier that nothing needs ([`meet`]).
 pub const MEET: u32 = 128;
+/// A loop over the bits of a wave's masks together becomes one over each lane's own ([`own_lights`]). Only where asked
+/// for (`WINMAC_OWN_LIGHTS=1`).
+pub const OWN_LIGHTS: u32 = 1 << 24;
+/// With [`OWN_LIGHTS`]: also the loops that do not test the lane's own bit (`WINMAC_OWN_LIGHTS=2`).
+pub const OWN_LIGHTS_ALL: u32 = 1 << 25;
+/// Passes with a switch of their own, not part of [`ALL`].
+pub const ASKED: u32 = OWN_LIGHTS | OWN_LIGHTS_ALL;
 /// The passes over the module.
-pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | TABLES | NEED | MEET;
+pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | TABLES | NEED | MEET | ASKED;
 /// The passes a program gets when none are named: every pass but [`TABLES`], which measured no gain (Apple
 /// family 10, one pair) and so stays one to ask for (`WINMAC_SHADER_CLEAN_PASSES=63`).
-pub const ALL: u32 = MODULE & !TABLES;
+pub const ALL: u32 = MODULE & !(TABLES | ASKED);
 
 /// What makes two instructions without an effect the same value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -233,6 +241,14 @@ impl Module {
         if passes & MEET != 0 {
             self.meet();
         }
+        self.clean(passes);
+        if passes & OWN_LIGHTS != 0 && self.own_lights(passes & OWN_LIGHTS_ALL != 0) != 0 {
+            self.clean(passes);
+        }
+    }
+
+    /// The passes that leave the branches as they are.
+    fn clean(&mut self, passes: u32) {
         // Without the old values, more of what is left is the same, and
         // conditions merged settle more of the guards.
         for _ in 0..3 {
