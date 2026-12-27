@@ -39,13 +39,32 @@ fi
 work=$(mktemp -d "$root/target/engine-new.XXXXXX")
 outer=$(mktemp -d)
 inner=$(mktemp -d)
+pid=
+undo=
+parts="wine-cx engine metal metal-speaker-trial prewarm-window"
+# The engine that was here goes back. A stop can come between any two moves, in here as well: a part still in $new was
+# not put in place, and one in failed was taken out already.
+put_back() {
+    mkdir -p "$work/failed"
+    for p in $parts; do
+        if [ -e "$work/had/$p" ] && [ ! -e "$new/$p" ] && [ ! -e "$work/failed/$p" ]; then mv "target/$p" "$work/failed/$p"; fi
+        if [ -e "$old/$p" ]; then mv "$old/$p" "target/$p"; fi
+    done
+    undo=
+}
 cleanup() {
+    trap '' INT TERM HUP
+    [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+    [ -z "$undo" ] || put_back
     hdiutil detach -quiet "$inner" 2>/dev/null || true
     hdiutil detach -quiet "$outer" 2>/dev/null || true
     rmdir "$inner" "$outer" 2>/dev/null || true
     rm -rf "${work:?}"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 step 2 "Downloading the engine"
 if [ -z "$archive" ]; then
@@ -69,6 +88,7 @@ if [ -z "$archive" ]; then
             [ "$size" -le 0 ] || echo "PROGRESS $((now * 100 / size))"
         done
         wait $pid || fail "The download stopped. Start again, it goes on where it was."
+        pid=
         mv -f "$archive.part" "$archive"
         have || { rm -f "${archive:?}"; fail "The download does not match its checksum. Start again."; }
     fi
@@ -99,24 +119,20 @@ find "$new" -path '*/arm64-unix/*' -type f -exec touch -h {} +
 built=no
 if [ -e target/wine-cx ] && [ ! -f target/engine/engine.json ]; then built=yes; fi
 old=$work/old
-mkdir "$old"
-parts="wine-cx engine metal metal-speaker-trial prewarm-window"
-swapped=
+mkdir "$old" "$work/had"
+for p in $parts; do [ ! -e "$new/$p" ] || touch "$work/had/$p"; done
+undo=yes
 for p in $parts; do
     [ -e "$new/$p" ] || continue
     [ ! -e "target/$p" ] || mv "target/$p" "$old/$p"
     mv "$new/$p" "target/$p"
-    swapped="$swapped $p"
 done
 [ -f winmac.toml ] || cp winmac.example.toml winmac.toml
 if ! tools/macos/winmac.sh --version; then
-    mkdir "$work/failed"
-    for p in $swapped; do
-        mv "target/$p" "$work/failed/$p"
-        [ ! -e "$old/$p" ] || mv "$old/$p" "target/$p"
-    done
+    put_back
     fail "The engine did not start on this Mac. Nothing was changed. The lines above say more."
 fi
+undo=
 if [ $built = yes ]; then
     kept=target/built-from-source
     [ ! -e $kept ] || kept=$kept-$(date +%Y%m%d-%H%M%S)
