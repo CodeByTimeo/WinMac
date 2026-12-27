@@ -229,6 +229,14 @@ Each entry says which Macs it applies to, by chip and Apple GPU family: M1 is fa
 
 **Applies to: Apple family 10 (M5), measured on M5 Pro only.** On the Metal 4 presenter the last HDR10 draw can already contain the HUD. When it moves with the background in generated frames, the HUD flickers. Fixed by default since 26 Dec 2026 (`WINMAC_METALFX_FG_SCENE`, on with HDR). It separates the scene before the HUD blend and checks fast road edges, shadows and windshield reflections against both rendered pictures. It needs extra GPU work and a coverage texture. `WINMAC_METALFX_FG_SCENE=0` goes back. See [tuning](docs/tuning.md#hdr10-with-a-separate-hud).
 
+### Shadows that jump, square edges and HUD movement with frame generation
+
+These corrections apply to Apple family 10 with Metal 4. They were measured on the base M5 only.
+
+With frame generation on, `WINMAC_METALFX_FG_SETTLE=1` is the default. In SDR the bridge checks both real frames for the narrow shadow under a car, even when the road moves much faster than the car on screen. It also checks which surfaces are visible around a character and how to fill the screen edges during a turn. On a separate RGBA8 HUD, the bridge moves matched icons halfway between their two positions and keeps fixed text in place.
+
+Lane markings can still break up, especially at speed. Overlapping icons may still move at the game's rate. The extra HUD buffers use about 65 MiB at 3840×2160. Use `WINMAC_METALFX_FG_SETTLE=0` to turn off these checks and return to the older projection path. See [Projected frames](docs/tuning.md#projected-frames) for the startup messages, GPU cost and test commands.
+
 ### Coloured speckles on water, and fringes on edges in dark scenes
 
 **Applies to:** seen on Apple family 10 (M5 Air, M5 Pro, M5 Max, with temporal upscaling) and on an M6; other families are not measured.

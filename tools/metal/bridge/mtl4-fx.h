@@ -83,9 +83,11 @@ static void present_in_turn(id<MTLSharedEvent> ev, u64 value, int limit_s, void 
 }
 
 static void fg_flow_release(void);
+static void fg_overlay_release(void);
 static void mtl4_fg_project_release(void)
 {
     fg_flow_release();
+    fg_overlay_release();
     if (mtl4_proj_res_map) { defer_unresident(mtl4_proj_res_map); mtl4_proj_res_map = nil; }
     if (mtl4_proj_res_cam) { defer_unresident(mtl4_proj_res_cam); mtl4_proj_res_cam = nil; }
     if (mtl4_proj_res_d) { defer_unresident(mtl4_proj_res_d); mtl4_proj_res_d = nil; }
@@ -564,6 +566,7 @@ static int fg_pass_capture_mtl4(
 
 #include "fg-settle.h"
 #include "fg-scene.h"
+#include "fg-overlay.h"
 #include "hdr-picture.h"
 #include "hdr-hud.h"
 
@@ -766,6 +769,7 @@ static BOOL present_mtl4_body_impl(
     int disp_ip_slot = -1;
     id<MTLTexture> disp_cur_c = nil;
     id<MTLTexture> disp_out_c = nil;
+    id<MTLTexture> made_overlay = nil, real_overlay = nil;
     id<MTLTexture> disp_prev_c = nil;
     id<MTLTexture> disp_depth_tex = nil;
     id<MTLTexture> disp_motion_tex = nil;
@@ -1054,6 +1058,10 @@ static BOOL present_mtl4_body_impl(
                                             (unsigned long)out_w, (unsigned long)out_h);
                                 });
                             }
+                            if (projected && settle && separate && !split) {
+                                made_overlay = fg_overlay_encode(cb_fg4, OBJ(a->overlay), frame_id, fg_retain);
+                                if (made_overlay) real_overlay = fg_overlay_prev;
+                            }
                             if (fg_gth) {
                                 [cb_fg4 writeTimestampIntoHeap:(id<MTL4CounterHeap>)fg_gth atIndex:1];
                                 fg_gtn = 1;
@@ -1216,6 +1224,7 @@ static BOOL present_mtl4_body_impl(
         }
     }
 
+    if (!made_overlay) fg_overlay_frame = 0;
 
     // Stage 2: cross-queue handoff from q4 (render + FG compute) to dq4 (display queue).
     u64 handoff_val = ++mtl4_xval;
@@ -1316,7 +1325,7 @@ static BOOL present_mtl4_body_impl(
         [at_f setTexture:(iscaled ?: disp_out_c).gpuResourceID atIndex:0];
         [ienc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (a->overlay && overlay_pipeline) {
-            id<MTLTexture> ov = OBJ(a->overlay);
+            id<MTLTexture> ov = made_overlay ?: OBJ(a->overlay);
             if (ov) [disp_i_retain addObject:ov];
             [ienc setRenderPipelineState:over_pipe];
             [at_f setTexture:ov.gpuResourceID atIndex:0];
@@ -1468,7 +1477,7 @@ static BOOL present_mtl4_body_impl(
         [at_f setTexture:(scaled ?: plane).gpuResourceID atIndex:0];
         [renc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (a->overlay && overlay_pipeline) {
-            id<MTLTexture> ov = OBJ(a->overlay);
+            id<MTLTexture> ov = real_overlay ?: OBJ(a->overlay);
             if (ov) [real_retain addObject:ov];
             [renc setRenderPipelineState:over_pipe];
             [at_f setTexture:ov.gpuResourceID atIndex:0];
