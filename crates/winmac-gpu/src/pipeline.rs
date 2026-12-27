@@ -541,6 +541,7 @@ fn translate(
     container: &[u8],
     options: Option<winmac_shader::emit::Options>,
 ) -> (Result<Translated, String>, bool) {
+    let _wait = crate::stall::scope(crate::stall::Wait::Translate);
     let mut options = options.or_else(|| ray_clean_options(stage, container)).unwrap_or_else(crate::shader_cache::runtime_options);
     // Here and not in `shader_cache.rs`: that file's text is part of every translation's key.
     if options.halves_local && crate::mac_switches::halves_local_for(container) {

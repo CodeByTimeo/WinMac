@@ -808,6 +808,12 @@ first pipeline. Before using a stage as a `--frame-marker`, verify it runs
 once per rendered frame in every selected window. Frame generation can
 skip frames. Disable GPU timing when benchmarking FPS.
 
+## Stutter log: what a long frame waited for
+
+`WINMAC_METAL_HITCH_MS=<n>` writes a `metal hitch` line for every frame longer than `n` ms
+(`tools/macos/play-logged.sh` sets 100). With `WINMAC_METAL_HITCH_WAITS=1` as well, the line
+also gets `waits`; `docs/macos.md` names them.
+
 ## Metal frame pacing diagnostics
 
 Set `WINMAC_PACE_32=1` before launch with a rebuilt Metal bridge. Save
