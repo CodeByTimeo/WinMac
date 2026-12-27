@@ -5265,7 +5265,9 @@ static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
                 cached_hold = hold ? [device newComputePipelineStateWithFunction:hold error:&e] : nil;
                 cached_hold_f = hold_f ? [device newComputePipelineStateWithFunction:hold_f error:&e] : nil;
                 const char *wide = getenv("WINMAC_METAL_AMBIENT_CACHED_GROUPS");
-                if (cached_raise && wide && !strcmp(wide, "1")) {
+                // Where the cached program takes fewer than 32x32 threads (896 on an M1 Max, #796), 16x48 keeps the cache.
+                BOOL narrow = ambient_large_groups && cached_raise.maxTotalThreadsPerThreadgroup < 1024 && !(wide && !strcmp(wide, "0"));
+                if (cached_raise && (narrow || (wide && !strcmp(wide, "1")))) {
                     MTLSize limit = device.maxThreadsPerThreadgroup;
                     BOOL supported = limit.width >= 16 && limit.height >= 48 && cached_raise.maxTotalThreadsPerThreadgroup >= 768;
                     cached_raise_threads = supported ? MTLSizeMake(16, 48, 1) : MTLSizeMake(8, 8, 1);
