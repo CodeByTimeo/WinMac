@@ -3294,17 +3294,10 @@ pub(crate) fn test_texture(width: u64, height: u32, format: u32, layout: u32) ->
     test_texture_with(width, height, format, layout, 0)
 }
 
-/// [`test_texture`] with `D3D12_RESOURCE_FLAGS`-like `flags` ([`ResourceDesc::flags`]).
+/// What [`test_texture_with`] makes a texture of.
 #[cfg(test)]
-pub(crate) fn test_texture_with(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> This {
-    let heap = HeapProperties {
-        kind: 1,
-        cpu_pages: 0,
-        pool: 0,
-        creation_nodes: 0,
-        visible_nodes: 0,
-    };
-    let desc = ResourceDesc {
+pub(crate) fn test_texture_desc(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> ResourceDesc {
+    ResourceDesc {
         dimension: 3,
         alignment: 0,
         width,
@@ -3316,7 +3309,20 @@ pub(crate) fn test_texture_with(width: u64, height: u32, format: u32, layout: u3
         sample_quality: 0,
         layout,
         flags,
+    }
+}
+
+/// [`test_texture`] with `D3D12_RESOURCE_FLAGS`-like `flags` ([`ResourceDesc::flags`]).
+#[cfg(test)]
+pub(crate) fn test_texture_with(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> This {
+    let heap = HeapProperties {
+        kind: 1,
+        cpu_pages: 0,
+        pool: 0,
+        creation_nodes: 0,
+        visible_nodes: 0,
     };
+    let desc = test_texture_desc(width, height, format, layout, flags);
     let mut out = std::ptr::null();
     let hr = create_committed(
         std::ptr::null(),
@@ -3330,6 +3336,12 @@ pub(crate) fn test_texture_with(width: u64, height: u32, format: u32, layout: u3
     );
     assert_eq!(hr, S_OK);
     out
+}
+
+/// [`test_texture`] with the `D3D12_RESOURCE_FLAGS` `flags`.
+#[cfg(test)]
+pub(crate) fn test_texture_for(width: u64, height: u32, format: u32, layout: u32, flags: u32) -> This {
+    test_texture_with(width, height, format, layout, flags)
 }
 
 #[cfg(test)]
