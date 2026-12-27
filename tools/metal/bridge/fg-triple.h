@@ -11,9 +11,49 @@
 // Included by tools/macos/metal-bridge.sh before present().
 #pragma once
 #include "fg-triple-clock.h"
+#include "command-errors.h"
 
 enum { FG3_SETS = 2 };
+// The GPU's writes to a set for one frame. The display's event cannot say that they were made: the recovery of a queue
+// raises it too, for a frame that is given up. So each command buffer tells here that it is done.
+@interface WinMacFG3Writes : NSObject {
+@public
+    os_unfair_lock lock;
+    int left; // command buffers not done, and one for the frame itself until it is handed over
+    BOOL failed;
+    dispatch_semaphore_t done;
+    NSArray<id<MTLTexture>> *old; // textures nobody else has any more, to let go of after the last write
+}
+@end
+@implementation WinMacFG3Writes
+- (instancetype)init
+{
+    if ((self = [super init])) { lock = OS_UNFAIR_LOCK_INIT; left = 1; done = dispatch_semaphore_create(0); }
+    return self;
+}
+@end
+static void fg3_writes(WinMacFG3Writes *w)
+{
+    if (!w) return;
+    os_unfair_lock_lock(&w->lock);
+    w->left++;
+    os_unfair_lock_unlock(&w->lock);
+}
+static void fg3_written(WinMacFG3Writes *w, BOOL failed)
+{
+    if (!w) return;
+    NSArray<id<MTLTexture>> *old = nil;
+    os_unfair_lock_lock(&w->lock);
+    if (failed) w->failed = YES;
+    const BOOL last = --w->left == 0;
+    if (last) { old = w->old; w->old = nil; }
+    os_unfair_lock_unlock(&w->lock);
+    for (id<MTLTexture> t in old) unresident(t);
+    if (last) dispatch_semaphore_signal(w->done);
+}
+
 typedef struct {
+    __strong WinMacFG3Writes *writes;
     __strong id<MTLTexture> tex[3]; // one third, two thirds (or the only made one in [0]), the real one
     int busy;
 } FG3Set;
@@ -25,7 +65,9 @@ static id<MTLCommandQueue> fg3_queue;
 static id<MTLRenderPipelineState> fg3_copy;
 static MTLPixelFormat fg3_copy_format;
 static FG3Clock fg3_clock;    // the line's
-static int fg3_used, fg3_bad; // the presenting thread's
+static int fg3_used;          // the presenting thread's
+static _Atomic int fg3_bad;   // the ordinary way from now on
+static _Atomic int fg3_showing; // drawables given to the display and not shown yet
 static int fg3_now = -1;      // the set of the frame being presented, under submit_lock; -1: the ordinary way
 static BOOL fg3_sent;         // with it: the set is the line's now
 
@@ -48,6 +90,39 @@ static void fg3_give_back(int set)
     fg3_sets[set].busy = 0;
     os_unfair_lock_unlock(&fg3_lock);
     dispatch_semaphore_signal(fg3_free);
+}
+
+// Gives a set back that the GPU may still be writing to: the next frame gets other textures, and these go after the last write.
+static void fg3_give_up(int set)
+{
+    FG3Set *s = &fg3_sets[set];
+    WinMacFG3Writes *w = s->writes;
+    os_unfair_lock_lock(&w->lock);
+    const BOOL busy = w->left > 0;
+    if (busy) {
+        NSMutableArray<id<MTLTexture>> *old = [NSMutableArray new];
+        for (int i = 0; i < 3; i++) { if (s->tex[i]) [old addObject:s->tex[i]]; s->tex[i] = nil; }
+        w->old = old;
+    }
+    os_unfair_lock_unlock(&w->lock);
+    fg3_give_back(set);
+}
+
+// A copy to the display failed. Its queue is this file's, so nothing else looks after it: a new queue twice, then the
+// ordinary way with one made picture.
+static void fg3_copy_failed(NSError *error)
+{
+    static _Atomic int times;
+    const int n = atomic_fetch_add(&times, 1) + 1;
+    if (error_word) atomic_fetch_add(error_word, 1);
+    note_present_error(error);
+    if (n >= 3 || access_revoked(error)) atomic_store(&fg3_bad, 1);
+    if (n <= 3) fprintf(stderr, "winmac_metal: FG factor 3: a copy to the display failed (code %ld): %s\n",
+                        (long)error.code, atomic_load(&fg3_bad) ? "going on with 2" : "a new queue");
+    dispatch_async(fg3_line, ^{
+        id<MTLCommandQueue> fresh = [device newCommandQueue];
+        if (fresh) fg3_queue = fresh; else atomic_store(&fg3_bad, 1);
+    });
 }
 
 static BOOL fg3_init(MTLPixelFormat format)
@@ -96,6 +171,7 @@ static int fg3_take(void)
     fg3_sets[set].busy = 1;
     os_unfair_lock_unlock(&fg3_lock);
     FG3Set *s = &fg3_sets[set];
+    s->writes = [WinMacFG3Writes new];
     for (int i = 0; i < 3; i++) {
         id<MTLTexture> t = s->tex[i];
         if (t && t.width == (NSUInteger)size.width && t.height == (NSUInteger)size.height && t.pixelFormat == format) continue;
@@ -118,23 +194,34 @@ static int fg3_take(void)
     return set;
 }
 
-// The ordinary way takes over (frame generation switched off, a replay): what is under way is shown first.
+// The ordinary way takes over (frame generation switched off, a replay): what is under way is shown first. Not for ever: a
+// covered window's drawables may never be reported.
 static void fg3_drain(void)
 {
     if (!fg3_used) return;
     fg3_used = 0;
     dispatch_sync(fg3_line, ^{ fg3_clock = (FG3Clock){0}; });
+    for (int ms = 0; ms < 200 && atomic_load(&fg3_showing) > 0; ms++) usleep(1000);
 }
 
 // The set's pictures are drawn once `ev` reaches `value`. `made`: 0 to 2 of them were made. Never waits.
 static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int limit_s, double dt, u64 frame, BOOL fresh)
 {
     BOOL trace = pace_on();
+    WinMacFG3Writes *writes = fg3_sets[set].writes;
+    fg3_written(writes, NO); // (the frame's own hold: all its command buffers are counted now)
     dispatch_async(fg3_line, ^{
         @autoreleasepool {
-            if (![ev waitUntilSignaledValue:value timeoutMS:(u64)limit_s * 1000ull]) {
+            // The event first, then the writes: they are told a moment later, or never when a queue was given up.
+            if (![ev waitUntilSignaledValue:value timeoutMS:(u64)limit_s * 1000ull]
+                || dispatch_semaphore_wait(writes->done, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC))) {
                 static int said;
-                if (said++ < 8) fprintf(stderr, "winmac_metal: FG factor 3: frame %llu was not done in %d s and is not shown\n", frame, limit_s);
+                if (said++ < 8) fprintf(stderr, "winmac_metal: FG factor 3: frame %llu was not done and is not shown\n", frame);
+                fg3_clock = (FG3Clock){0};
+                fg3_give_up(set);
+                return;
+            }
+            if (writes->failed) { // (the queue's own recovery has been told)
                 fg3_clock = (FG3Clock){0};
                 fg3_give_back(set);
                 return;
@@ -152,6 +239,7 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 if (!real && fg3_stale(CACurrentMediaTime(), due[i], dt, count)) continue;
                 id<CAMetalDrawable> d = [layer nextDrawable];
                 if (!d) break; // hidden or minimised: a second has gone by
+                if (!real && fg3_stale(CACurrentMediaTime(), due[i], dt, count)) continue; // (the wait for it was too long)
                 MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
                 pass.colorAttachments[0].texture = d.texture;
                 pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -164,9 +252,11 @@ static void fg3_submit(int set, int made, id<MTLSharedEvent> ev, u64 value, int 
                 [e endEncoding];
                 if (trace) pace_display(d, frame, real ? 0 : i + 1);
                 [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                    if (done.error && error_word) atomic_fetch_add(error_word, 1);
+                    if (done.error) fg3_copy_failed(done.error);
                     if (real) fg3_give_back(set);
                 }];
+                atomic_fetch_add(&fg3_showing, 1);
+                [d addPresentedHandler:^(id<MTLDrawable> shown) { (void)shown; atomic_fetch_sub(&fg3_showing, 1); }];
                 [cb presentDrawable:d atTime:due[i]];
                 [cb commit];
                 last = cb;

@@ -940,6 +940,7 @@ static BOOL present_mtl4_body_impl(
     u64 frame_id = a->frame;
     // The made picture's target. With three pictures a frame (fg-triple.h) both drawables are nil and the targets are the set's.
     const int set3 = fg3_now;
+    WinMacFG3Writes *const writes = set3 >= 0 ? fg3_sets[set3].writes : nil;
     id<MTLTexture> itex = set3 < 0 ? drawable_interp.texture
         : atomic_load_explicit(&fg_prev_ready, memory_order_acquire) ? fg3_sets[set3].tex[0] : nil;
     id<MTLTexture> disp_out2 = nil; // the second made one
@@ -1594,8 +1595,10 @@ static BOOL present_mtl4_body_impl(
         __block uint32_t idisp_gen = m4q_epoch(M4Q_SCREEN);
         MTL4CommitOptions *iopts = [MTL4CommitOptions new];
         __block u64 interp_commit_ns = now_ns();
+        fg3_writes(writes);
         [iopts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
             (void)disp_i_retain;
+            fg3_written(writes, fb.error != nil);
             mtl4_slow_note("present of a made frame", interp_commit_ns, 0, 0, fb.GPUStartTime, fb.GPUEndTime);
             if (disp_i_unres) { for (id<MTLAllocation> al in disp_i_unres) unresident(al); }
             if (fb.error) {
@@ -1763,9 +1766,11 @@ static BOOL present_mtl4_body_impl(
     NSMutableArray<id<MTLAllocation>> *real_defer_unres = defer_unresident_take();
     MTL4CommitOptions *ropts = [MTL4CommitOptions new];
     __block u64 real_commit_ns = now_ns();
+    fg3_writes(writes);
     [ropts addFeedbackHandler:^(id<MTL4CommitFeedback> fb) {
         (void)real_retain;
         defer_unresident_drain(real_defer_unres);
+        fg3_written(writes, fb.error != nil);
         mtl4_slow_note("present", real_commit_ns, 0, 0, fb.GPUStartTime, fb.GPUEndTime);
         if (real_unres) { for (id<MTLAllocation> al in real_unres) unresident(al); }
         if (fb.error) {

@@ -47,6 +47,11 @@ int main(void) {
         last = due[2];
     }
     assert(due[0] - (450 + 29 * dt) < FG3_LEAD + FG3_SLACK + dt / 3);
+    // Such a wait, and one picture alone after three (a cut): not due with the last of them.
+    c = (FG3Clock){0};
+    fg3_plan(&c, 480, dt, 3, due); last = due[2];
+    fg3_plan(&c, 480 - 2 * dt, dt, 1, due);
+    assert(due[0] - last > dt / 3 * 0.6);
     // A frame time that halves at once (60 a second after 30): the wait goes back towards the slack within four seconds.
     c = (FG3Clock){0};
     fg3_plan(&c, 500, dt, 3, due);
@@ -66,6 +71,83 @@ int main(void) {
 }
 C
 "$tmp/clock"
+# The real presenter of tools/metal/bridge/fg-triple.h with a layer that counts: which frames it shows, and whose textures are whose.
+cat > "$tmp/line.m" <<'OBJC'
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <assert.h>
+#include <os/lock.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <unistd.h>
+typedef unsigned long long u64;
+@interface Counted : CAMetalLayer { @public _Atomic int asked; useconds_t slow; }
+@end
+@implementation Counted
+- (id<CAMetalDrawable>)nextDrawable { atomic_fetch_add(&asked, 1); usleep(slow); return [super nextDrawable]; }
+@end
+static id<MTLDevice> device;
+static Counted *layer;
+static _Atomic u64 errors, *error_word = &errors;
+static _Atomic int resident;
+static void make_resident(id<MTLAllocation> a) { (void)a; atomic_fetch_add(&resident, 1); }
+static void unresident(id<MTLAllocation> a) { (void)a; atomic_fetch_sub(&resident, 1); }
+static int pace_on(void) { return 0; }
+static void pace_display(id<CAMetalDrawable> d, u64 frame, int made) { (void)d; (void)frame; (void)made; }
+#include "tools/metal/bridge/fg-triple.h"
+static void idle(void) { dispatch_sync(fg3_line, ^{}); }
+int main(void) { @autoreleasepool {
+    device = MTLCreateSystemDefaultDevice();
+    layer = [Counted layer];
+    layer.device = device; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(64, 32);
+    id<MTLSharedEvent> ev = [device newSharedEvent];
+    const double dt = 1 / 30.0;
+    assert(fg3_on());
+    // Drawn: all three are shown and the set is free again.
+    int set = fg3_take();
+    WinMacFG3Writes *w = fg3_sets[set].writes;
+    assert(set == 0 && resident == 3);
+    fg3_writes(w); fg3_writes(w); fg3_submit(set, 2, ev, 1, 5, dt, 1, NO);
+    fg3_written(w, NO); fg3_written(w, NO); ev.signaledValue = 1;
+    idle(); assert(layer->asked == 3);
+    fg3_drain(); [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    // The recovery of a queue raises the event for a frame it gave up: not shown, and its textures are not the next frame's.
+    layer->asked = 0;
+    set = fg3_take(); w = fg3_sets[set].writes;
+    id<MTLTexture> before = fg3_sets[set].tex[0];
+    fg3_writes(w); fg3_submit(set, 2, ev, 2, 5, dt, 2, NO); ev.signaledValue = 2;
+    idle(); assert(!layer->asked && !fg3_sets[set].tex[0] && resident == 3);
+    assert(fg3_take() == set && fg3_sets[set].tex[0] != before && resident == 6);
+    fg3_written(w, NO); assert(resident == 3); // (a late write is over: now they go)
+    fg3_written(fg3_sets[set].writes, NO); fg3_give_up(set); assert(fg3_sets[set].tex[0]); // nothing was written: kept
+    // Never done at all, and a write that failed: not shown either.
+    set = fg3_take(); w = fg3_sets[set].writes;
+    fg3_writes(w); fg3_submit(set, 2, ev, 99, 1, dt, 3, NO); idle(); assert(!layer->asked); fg3_written(w, NO);
+    set = fg3_take(); w = fg3_sets[set].writes;
+    fg3_writes(w); fg3_submit(set, 2, ev, 3, 5, dt, 4, NO); fg3_written(w, YES); ev.signaledValue = 3;
+    idle(); assert(!layer->asked);
+    // A drawable that comes late: the made pictures whose time went by are left out, the real one is shown.
+    layer->slow = 60000;
+    set = fg3_take(); w = fg3_sets[set].writes;
+    fg3_submit(set, 2, ev, 3, 5, dt, 5, YES);
+    idle(); assert(layer->asked == 2); layer->slow = 0;
+    fg3_drain(); [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+    printf("%d not reported as shown\n", atomic_load(&fg3_showing));
+    // The ordinary way waits for what is on its way to the display, and not for ever.
+    fg3_used = 1; atomic_store(&fg3_showing, 1);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ atomic_store(&fg3_showing, 0); });
+    double from = CACurrentMediaTime(); fg3_drain(); double took = CACurrentMediaTime() - from; printf("drained in %.3f s\n", took); assert(took > 0.05 && took < 0.19);
+    fg3_used = 1; atomic_store(&fg3_showing, 1);
+    from = CACurrentMediaTime(); fg3_drain(); took = CACurrentMediaTime() - from; assert(took > 0.19 && took < 1);
+    // Copies that fail: a new queue twice, then the ordinary way.
+    NSError *bad = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorTimeout userInfo:nil];
+    for (int i = 0; i < 3; i++) { assert(fg3_on()); id q = fg3_queue; fg3_copy_failed(bad); idle(); assert(fg3_queue && fg3_queue != q); }
+    assert(!fg3_on() && errors == 3);
+    puts("presenter passed");
+} return 0; }
+OBJC
+/usr/bin/clang -fobjc-arc -Wall -Werror -Wno-unused-function -mmacosx-version-min=15.0 -I. -framework Metal -framework QuartzCore -framework Foundation "$tmp/line.m" -o "$tmp/line"
+WINMAC_METALFX_FG_FACTOR=3 MTL_DEBUG_LAYER=1 "$tmp/line"
 # Two pictures between two real ones have to reach the presenter by the switch alone, and one stays the default.
 grep -q 'fg3_on() && mfx_fg_enabled' tools/macos/metal-bridge.sh
 grep -q 'dst2 ? 1.0f / 6.0f : 0.0f' tools/metal/bridge/mtl4-fx.h

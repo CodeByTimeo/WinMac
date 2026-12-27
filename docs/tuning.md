@@ -702,7 +702,7 @@ A layer has three drawables at most, one of them on the screen, so the three pic
 - **Use a limit the Mac holds.** On battery the same scene fell to 27 to 29 rendered frames in two runs.
 - HDR10 ran without GPU errors; its pictures were not compared. `RAYS=compute` and `RAYS=1`, external displays and other chips were not tried.
 
-`WINMAC_PACE_32=1` logs when each frame reached the display, and `tools/macos/fg-cadence.py <log>` reads it.
+`WINMAC_PACE_32=1` logs when each frame reached the display, and `python3 tools/macos/fg-cadence.py <log>` reads it.
 
 ### Switching frame generation during play
 

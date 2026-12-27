@@ -5,6 +5,7 @@
 
 typedef struct {
     double next; // when the next interval's first picture is due if it comes in time; 0: start afresh
+    double step; // from the last picture of the interval before to `next`
 } FG3Clock;
 
 // From now to the first picture. Its copy waits on the GPU behind the title's next frame: with 2 ms one first picture in ten
@@ -26,10 +27,12 @@ static void fg3_plan(FG3Clock *c, double ready, double dt, int count, double *du
     else if (start > soonest + 0.5) start = soonest; // no wait of ours: the clock itself jumped
     else if (start > soonest + FG3_SLACK) {
         double more = start - soonest - FG3_SLACK;
-        start -= more > step ? step / 3 : more / 30;
+        // (of the shorter step: one picture after three would otherwise be due with the last of them)
+        start -= more > step ? (c->step > 0 && c->step < step ? c->step : step) / 3 : more / 30;
     }
     for (int i = 0; i < count; i++) due[i] = start + i * step;
     c->next = start + count * step;
+    c->step = step;
 }
 
 // A made picture whose time has gone by a whole step only delays those after it.

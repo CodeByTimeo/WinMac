@@ -2453,7 +2453,7 @@ static NTSTATUS present(void *p)
             BOOL done = present_mtl4_body(a, nil, nil, target, fit, viewport, pipeline, start, before_fg, before_real, real_ns);
             // (the presenting thread alone reads and writes these two; the body lets go of the lock)
             fg3_now = -1;
-            if (!fg3_sent) fg3_give_back(set3);
+            if (!fg3_sent) { fg3_written(fg3_sets[set3].writes, NO); fg3_give_up(set3); }
             if (!done) {
                 pthread_mutex_unlock(&submit_lock);
                 a->cpu_ns = now_ns() - start;
