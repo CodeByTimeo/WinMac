@@ -47,7 +47,7 @@ extern "system" fn haze(settings: usize) -> u8 {
     let kept = winmac_hle::settings::screen_effect_kept;
     // SAFETY: the title's own object, on the thread that is about to lay the
     // frame out.
-    unsafe { focus(BASE.load(Ordering::Relaxed) + FOCUS, kept(ScreenEffect::DepthOfField)) };
+    unsafe { focus(BASE.load(Ordering::Relaxed).wrapping_add(FOCUS), kept(ScreenEffect::DepthOfField)) };
     // SAFETY: stored before the detour was placed: the function as it was,
     // with its own argument.
     let ask = || unsafe {

@@ -5623,7 +5623,7 @@ mod tests {
         // A 2D array view: format, dimension, flags, level, first slice, slices.
         r.depth = depth.map(|(d, slice)| crate::descriptor::RtvRecord::test(d, Some([40, 4, 0, 0, slice, 1])));
         let from = r.current.stream.words().len();
-        assert!(r.pass());
+        assert!(r.pass(false).is_ok());
         let words = &r.current.stream.words()[from..];
         let (mut at, mut last) = (0, None);
         while at < words.len() {
@@ -5747,7 +5747,7 @@ mod tests {
         group_of(&mut r, &[thrown_away(d, 4, ALL_OF_IT, true)]);
         r.colors.clear();
         r.depth = Some(crate::descriptor::RtvRecord::test(d, Some([40, 4, 1, 0, 0, 1])));
-        assert!(r.pass());
+        assert!(r.pass(false).is_ok());
         assert_eq!(pass_on(&mut r, None, Some((d, 0))).1, 2, "and does not use the discard up");
     }
 
