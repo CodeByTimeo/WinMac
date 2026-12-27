@@ -78,6 +78,8 @@ pub mod wait_events;
 #[cfg(windows)]
 pub mod texture_records;
 #[cfg(windows)]
+pub mod stale_jobs;
+#[cfg(windows)]
 mod rewrite;
 #[cfg(windows)]
 mod windows;
