@@ -638,6 +638,7 @@ fn metal_prebuilt_tag() -> String {
         "WINMAC_GLASS_LIMIT",
         "WINMAC_NO_DEPTH_WRITE",
         "WINMAC_CONSERVATIVE_HIZ",
+        "WINMAC_MAKEUP_FIX",
         "WINMAC_CONSERVATIVE_GRID",
         "WINMAC_CONSERVATIVE_GRID_LAYERS",
     ] {
