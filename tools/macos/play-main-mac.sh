@@ -381,6 +381,11 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # The clean-up passes from 64 up give the same results in less GPU time. Measured on Apple family 9 (M4 Pro) and 10
   # (M5 Pro) only, so other families keep the passes they had.
   case "$fg_family" in 1009|1010) ;; *) d WINMAC_SHADER_CLEAN_PASSES 31 ;; esac
+  # Lighter shaders (docs/tuning.md). Applies to: Apple family 9 (M3, M4), measured on an M3 Max only. 0 turns each off.
+  if [ "$fg_family" = 1009 ]; then
+    d WINMAC_OWN_LIGHTS 2;  d WINMAC_SHADER_BITS 1; d WINMAC_CUBE_DIRECT 1
+    d WINMAC_TYPED_ONE 1;   d WINMAC_SLOT_NULLS 1
+  fi
   # With hardware rays the top-level structures are updated where they stand, 12 times in a row at most, in place of
   # being built each frame. Measured on Apple family 10 (M5 Pro) only.
   if [ "$fg_family" = 1010 ] && [ "${WINMAC_METAL_RT:-}" = only ]; then d WINMAC_METAL_RT_TOP_REFIT 12; fi
