@@ -2151,9 +2151,12 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                 bool use_depth = o[0] == 4 && depth_gather && o == depth_gather + 10
                     && o[2] == depth_gather[2] && o[8] && o[8] == depth_gather[8]
                     && !memcmp((const void *)(uintptr_t)o[7], (const void *)(uintptr_t)depth_gather[7], (size_t)o[8]);
+                id<MTLComputePipelineState> hold_cached = (o[0] == 6 || o[0] == 7) ? ambient_depth_match_hold(o) : nil;
+                if (o[0] == 3) ambient_depth_note_gather(store_depth, o[2], o);
                 depth_gather = store_depth ? o : NULL;
                 if (store_depth) ap = cached_gather;
                 if (use_depth) ap = cached_raise;
+                if (hold_cached) ap = hold_cached;
                 static const MTLSize tgs[8] = {
                     {8, 4, 1}, {1, 1, 1}, {8, 4, 1}, {8, 2, 1}, {8, 8, 1}, {8, 8, 2}, {8, 8, 1}, {8, 8, 1}
                 };
@@ -2185,7 +2188,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                     const float spiral[2] = { 2.399963f, 12.0f };
                     [at_c setAddress:M4_TLAB(spiral, sizeof(spiral)) atIndex:4];
                 }
-                if (store_depth || use_depth) [at_c setAddress:ambient_depth.gpuAddress atIndex:3];
+                if (store_depth || use_depth || hold_cached) [at_c setAddress:ambient_depth.gpuAddress atIndex:3];
                 if (o[1]) [at_c setTexture:((id<MTLTexture>)OBJ(o[1])).gpuResourceID atIndex:0];
                 if (o[2]) [at_c setTexture:((id<MTLTexture>)OBJ(o[2])).gpuResourceID atIndex:1];
                 if (o[3]) [at_c setTexture:((id<MTLTexture>)OBJ(o[3])).gpuResourceID atIndex:2];

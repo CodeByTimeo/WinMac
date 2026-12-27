@@ -80,7 +80,7 @@ int main(void) {
         }
         id<MTLBuffer> cache = nil;
         if (cached) {
-            cache = [dev newBufferWithLength:160*90*sizeof(float) options:MTLResourceStorageModePrivate];
+            cache = [dev newBufferWithLength:160*90*4*sizeof(float) options:MTLResourceStorageModePrivate];
             if (!cache) return 1;
         }
         id<MTLBuffer> cells = [dev newBufferWithLength:(2*CELLS+2+2*144)*16 options:MTLResourceStorageModeShared];

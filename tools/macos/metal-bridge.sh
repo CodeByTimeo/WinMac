@@ -230,9 +230,7 @@ static int residency_dirty;
 #include "mtl4-pipeline.h"
 static id<MTLBuffer> ambient_cells, ambient_points;
 static BOOL ambient_unroll_ao;
-static id<MTLBuffer> ambient_depth;
-static id<MTLComputePipelineState> cached_gather, cached_raise;
-static MTLSize cached_raise_threads;
+#include "ambient-cache.h"
 static BOOL ambient_large_groups; // initialized by ambient_pipeline's dispatch_once
 // Serials are taken and committed under this lock, so they rise in the
 // queue's order.
@@ -5315,9 +5313,13 @@ static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
             id<MTLLibrary> cached = [device newLibraryWithSource:[NSString stringWithUTF8String:AMBIENT_SOURCE] options:co error:&e];
             id<MTLFunction> gather = [cached newFunctionWithName:names[3]];
             id<MTLFunction> raise = [cached newFunctionWithName:names[4]];
+            id<MTLFunction> hold = [cached newFunctionWithName:names[6]];
+            id<MTLFunction> hold_f = [cached newFunctionWithName:names[7]];
             if (gather && raise) {
                 cached_gather = [device newComputePipelineStateWithFunction:gather error:&e];
                 cached_raise = [device newComputePipelineStateWithFunction:raise error:&e];
+                cached_hold = hold ? [device newComputePipelineStateWithFunction:hold error:&e] : nil;
+                cached_hold_f = hold_f ? [device newComputePipelineStateWithFunction:hold_f error:&e] : nil;
                 const char *wide = getenv("WINMAC_METAL_AMBIENT_CACHED_GROUPS");
                 if (cached_raise && wide && !strcmp(wide, "1")) {
                     MTLSize limit = device.maxThreadsPerThreadgroup;
@@ -5326,7 +5328,7 @@ static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
                 }
                 if (cached_gather && cached_raise &&
                     (cached_raise_threads.width || !ambient_large_groups || cached_raise.maxTotalThreadsPerThreadgroup >= 1024)) {
-                    ambient_depth = [device newBufferWithLength:160 * 90 * sizeof(float) options:MTLResourceStorageModePrivate];
+                    ambient_depth = [device newBufferWithLength:160 * 90 * 4 * sizeof(float) options:MTLResourceStorageModePrivate];
                     if (ambient_depth) make_resident(ambient_depth);
                 }
             }
@@ -8128,9 +8130,12 @@ static NTSTATUS submit(void *p)
                 bool use_depth = o[0] == 4 && depth_gather && o == depth_gather + 10 &&
                     o[2] == depth_gather[2] && o[8] && o[8] == depth_gather[8] &&
                     !memcmp((const void *)(uintptr_t)o[7], (const void *)(uintptr_t)depth_gather[7], o[8]);
+                id<MTLComputePipelineState> hold_cached = (o[0] == 6 || o[0] == 7) ? ambient_depth_match_hold(o) : nil;
+                if (o[0] == 3) ambient_depth_note_gather(store_depth, o[2], o);
                 depth_gather = store_depth ? o : NULL;
                 if (store_depth) ap = cached_gather;
                 if (use_depth) ap = cached_raise;
+                if (hold_cached) ap = hold_cached;
                 static const MTLSize tgs[8] = {
                     {8, 4, 1}, {1, 1, 1}, {8, 4, 1}, {8, 2, 1}, {8, 8, 1}, {8, 8, 2}, {8, 8, 1}, {8, 8, 1}
                 };
@@ -8160,7 +8165,7 @@ static NTSTATUS submit(void *p)
                     const float spiral[2] = {2.399963f, 12.0f};
                     [compute setBytes:spiral length:sizeof spiral atIndex:4];
                 }
-                if (store_depth || use_depth) [compute setBuffer:ambient_depth offset:0 atIndex:3];
+                if (store_depth || use_depth || hold_cached) [compute setBuffer:ambient_depth offset:0 atIndex:3];
                 if (o[1]) [compute setTexture:OBJ(o[1]) atIndex:0];
                 if (o[2]) [compute setTexture:OBJ(o[2]) atIndex:1];
                 if (o[3]) [compute setTexture:OBJ(o[3]) atIndex:2];
