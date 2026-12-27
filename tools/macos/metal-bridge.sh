@@ -5280,9 +5280,14 @@ static id<MTLComputePipelineState> ambient_pipeline(u64 pass)
         BOOL useUnroll = unroll && !strcmp(unroll, "1");
         const char *ao = getenv("WINMAC_METAL_AMBIENT_UNROLL_AO");
         ambient_unroll_ao = ao && !strcmp(ao, "1");
+        const char *ftrig = getenv("WINMAC_METAL_AMBIENT_FAST_TRIG");
+        BOOL useFastTrig = ftrig && !strcmp(ftrig, "1");
         co.preprocessorMacros = @{@"AMBIENT_RECIP": @(useRecip ? 1 : 0), @"AMBIENT_SHADE": @(useShade ? 1 : 0),
                                   @"AMBIENT_UNROLL_AO": @(ambient_unroll_ao),
+                                  @"AMBIENT_FAST_TRIG": @(useFastTrig ? 1 : 0),
                                   @"AMBIENT_UNROLL": @(useUnroll ? 1 : 0)};
+        if (useFastTrig)
+            fprintf(stderr, "winmac_metal: ambient fast trig and coarse recip enabled (WINMAC_METAL_AMBIENT_FAST_TRIG=1)\n");
         if (useUnroll)
             fprintf(stderr, "winmac_metal: ambient gather unroll count 6 (WINMAC_METAL_AMBIENT_UNROLL=1)\n");
         if (useShade)
