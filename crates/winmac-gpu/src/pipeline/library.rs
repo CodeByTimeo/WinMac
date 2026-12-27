@@ -641,6 +641,10 @@ fn metal_prebuilt_tag() -> String {
         "WINMAC_MAKEUP_FIX",
         "WINMAC_CUBE_ARRAYS",
         "WINMAC_KEEP_LEGACY_ZERO",
+        "WINMAC_LIGHT_LIMITS",
+        "WINMAC_LANE_BRANCHES",
+        "WINMAC_PRO_LOOK",
+        "WINMAC_FULL_REFLECTIONS",
         "WINMAC_CONSERVATIVE_GRID",
         "WINMAC_CONSERVATIVE_GRID_LAYERS",
     ] {

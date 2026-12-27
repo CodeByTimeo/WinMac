@@ -309,6 +309,10 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # rasterization, which Apple GPUs lack, so they came out thin and broken (dotted against the sky) with MetalFX and
   # FSR 4 alike; with it they are solid, anti-aliased lines. Played on Apple family 10 (M5 Pro) only. 0 turns it off.
   d WINMAC_WIRE_OVERLAY 1
+  # The title's own wires stay out of the scene where the overlay draws them. Left under it as broken lines at render size
+  # they gave dark dots that crawl along the wires in motion, most at small sizes (#797, 1728x1080 on an M4 Pro). SPREAD
+  # draws a wire at nine heights of a pixel, so a nearly level one does not change its weight in steps. 0 turns each off.
+  d WINMAC_WIRE_OVERLAY_ONCE 1;     d WINMAC_WIRE_OVERLAY_SPREAD 1
   # Repair invalid motion with the title's camera, keeping valid vectors at depth edges.
   # The guard corrects outliers in generated frames when both rendered frames agree.
   # Only a caller-supplied switch takes precedence over settings.ini.
