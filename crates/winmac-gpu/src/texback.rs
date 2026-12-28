@@ -181,7 +181,7 @@ fn kinds() -> &'static [Kind] {
     static KINDS: OnceLock<Vec<Kind>> = OnceLock::new();
     KINDS.get_or_init(|| {
         let value = crate::title_defaults::switch("WINMAC_TEXTURE_BACK");
-        parse(value.as_deref()).unwrap_or_else(|entry| {
+        let mut kinds = parse(value.as_deref()).unwrap_or_else(|entry| {
             tracing::warn!(
                 value = value.as_deref().unwrap_or_default(),
                 entry,
@@ -189,7 +189,11 @@ fn kinds() -> &'static [Kind] {
                  (the water's: {WATER}), or 1 for those: nothing is copied back"
             );
             Vec::new()
-        })
+        });
+        if !water_xor() {
+            kinds.retain(|k| !RIVERS.contains(k));
+        }
+        kinds
     })
 }
 
