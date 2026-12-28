@@ -28,6 +28,7 @@ mod atomics;
 mod buffer;
 mod bvh;
 mod code_table;
+mod cube;
 mod cube_array;
 pub use cube_array::reads_cube_array;
 mod pages;
@@ -6454,6 +6455,14 @@ impl<'a> Lower<'a> {
         if sampler || !(10..=12).contains(&(props.0 & 0xFF)) || !self.is_heap_direct(src) {
             return index;
         }
+        // A raw or structured read takes the slot's address and nothing else of it. The Metal twin of the heap has
+        // address 0, the null view's, in the slots of textures and in null and unwritten ones: with no bounds checks
+        // the two read the same. A ray-tracing structure's slot has its header's address: such a read gives the
+        // header's words in place of zeros. A write there would break the structure, so unordered views keep the
+        // question, as do typed accesses (they take the slot's texture, so need the null view's texture buffer).
+        if props.0 & 0xFF != 10 && props.0 & 0x1000 == 0 && self.s.clean & super::bitcode::opt::SLOT_NULLS != 0 {
+            return index;
+        }
         let c = self.cur;
         let last = self.s.m.i32(super::HEAP_VIEWS - 1);
         let over = self.s.m.cmp(c, pred::IUGT, index, last);
@@ -10258,7 +10267,12 @@ impl<'a> Lower<'a> {
                 if *unorm || op == 81 {
                     return Err("a cube sample with texel coordinates or a level query");
                 }
-                let dir = self.cube_direction(cs[0], cs[1], cs[2]);
+                let at = |k: usize| inst.read(Reg::V(*regs.get(first + grads + k)?));
+                let direct = if *a16 { None } else { self.cube_source(site, [at(0), at(1), at(2)]) };
+                let dir = match direct {
+                    Some(id) => [self.fsrc(id, 0)?, self.fsrc(id, 1)?, self.fsrc(id, 2)?],
+                    None => self.cube_direction(cs[0], cs[1], cs[2]),
+                };
                 cs[..3].copy_from_slice(&dir);
             }
             if *unorm {
