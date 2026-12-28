@@ -1275,8 +1275,6 @@ impl Metal {
         }
         // `WINMAC_METAL_RT`: its counters' line, once a second.
         rt::tick();
-        // `WINMAC_HEAP_PROFILE`: its lines, every ten seconds.
-        crate::heapprof::tick();
         let mut args = PresentArgs {
             frame,
             refit: u64::from(frame % REFIT == 0),
