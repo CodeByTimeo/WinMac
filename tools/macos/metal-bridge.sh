@@ -3426,24 +3426,7 @@ static NSString *ir_cache_key(u64 dxil, u64 len, int mode, int dual)
 
 #include "msc-pool.h"
 
-static id<MTLLibrary> ir_load_file(NSString *path, uint32_t magic, NSString **out_entry, NSString **out_reflected)
-{
-    NSData *blob = [NSData dataWithContentsOfFile:path];
-    if (blob.length < 16) return nil;
-    const uint8_t *p = (const uint8_t *)blob.bytes;
-    uint32_t h[4];
-    memcpy(h, p, 16);
-    if (h[0] != magic || (size_t)16 + h[1] + h[2] + h[3] != blob.length || h[1] == 0 || h[3] == 0) return nil;
-    NSString *e_str = [[NSString alloc] initWithBytes:p + 16 length:h[1] encoding:NSUTF8StringEncoding];
-    NSString *j_str = h[2] ? [[NSString alloc] initWithBytes:p + 16 + h[1] length:h[2] encoding:NSUTF8StringEncoding] : nil;
-    dispatch_data_t data = dispatch_data_create(p + 16 + h[1] + h[2], h[3], NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-    NSError *lib_err = nil;
-    id<MTLLibrary> lib = [device newLibraryWithData:data error:&lib_err];
-    if (!lib || !e_str) return nil;
-    *out_entry = e_str;
-    *out_reflected = j_str;
-    return lib;
-}
+#include "ir-library.h"
 
 // Converts one DXIL container (carrying its root signature) to a Metal
 // function; with `json`, the converter's reflection as text. The emulated
@@ -3640,6 +3623,15 @@ static id<MTLFunction> convert_as_ex(u64 dxil, u64 len, int mode, long *vertex_o
             NSString *tmp = [NSString stringWithFormat:@"%@.tmp.%d.%llu", file_path, (int)getpid(), (u64)(uintptr_t)pthread_self()];
             if ([out_blob writeToFile:tmp atomically:NO]) {
                 rename(tmp.UTF8String, file_path.UTF8String);
+                // The library just made holds a copy of its data: the file takes its place.
+                NSString *e2 = nil, *r2 = nil;
+                id<MTLLibrary> lean = lean_libraries() ? ir_load_file(file_path, IR_MAGIC, &e2, &r2) : nil;
+                if (lean) {
+                    library = lean;
+                    os_unfair_lock_lock(&ir_cache_lock);
+                    ir_cache[key] = @[library, entry, reflected ?: @""];
+                    os_unfair_lock_unlock(&ir_cache_lock);
+                }
             } else {
                 unlink(tmp.UTF8String);
             }

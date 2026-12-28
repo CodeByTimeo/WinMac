@@ -26,6 +26,16 @@ impl CacheKey {
     }
 }
 
+thread_local! {
+    static LAST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The entry this thread's last [`Cache::get_or_convert`] gave, once: for a caller further up that wants to know where
+/// the result is on disk. It says nothing about what the entry holds.
+pub fn take_last_entry() -> Option<PathBuf> {
+    LAST.take()
+}
+
 /// Content-addressed store under the user's cache directory.
 #[derive(Debug, Clone)]
 pub struct Cache {
@@ -67,6 +77,7 @@ impl Cache {
         });
         if hit {
             tracing::trace!(converter = converter.id(), key = %key.to_hex(), "cache hit");
+            LAST.set(Some(path.clone()));
             return Ok(path);
         }
         let output = converter
@@ -88,6 +99,7 @@ impl Cache {
                 return Err(err.into());
             }
         }
+        LAST.set(Some(path.clone()));
         Ok(path)
     }
 }

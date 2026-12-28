@@ -185,10 +185,13 @@ fn conservative_grid(r: &D3D12_RASTERIZER_DESC, t: &RenderTargets, vertex: bool,
 /// since a pipeline keeps its stages and its layout and neither changes (keeping the containers too was a second
 /// copy of every drawn program for the whole run).
 fn stage_containers(stages: &[(Arc<Shader>, Visibility)], layout: &Layout) -> Option<Vec<Vec<u8>>> {
-    stages
+    let containers = stages
         .iter()
-        .map(|(s, v)| with_root_signature(&s.translated()?.host.dxil, &layout.root.for_stage(*v).serialize()).ok())
-        .collect()
+        .map(|(s, v)| with_root_signature(&s.translated()?.dxil(), &layout.root.for_stage(*v).serialize()).ok())
+        .collect();
+    // The copies above are all a pipeline needs of them (`WINMAC_LEAN_SHADERS`).
+    stages.iter().for_each(|(s, _)| s.release_program());
+    containers
 }
 
 /// The parts of a render pipeline that is made again for other target formats, beside its programs
@@ -638,18 +641,26 @@ impl MetalPipeline {
             .ok_or_else(|| "shader did not translate".to_owned())?;
         if vis == Visibility::Mesh
             && super::link_mesh_outputs()
-            && winmac_shader::emit::mesh_outputs(&translated.host.dxil)
+            && winmac_shader::emit::mesh_outputs(&translated.dxil())
                 .is_some_and(|o| o.bytes() > super::link_mesh_over())
         {
             return Ok(());
         }
         let l = layout(&[(&translated.host, vis)], vis == Visibility::All, true);
-        let container = with_root_signature(&translated.host.dxil, &l.root.for_stage(vis).serialize())
+        let container = with_root_signature(&translated.dxil(), &l.root.for_stage(vis).serialize())
             .map_err(|e| format!("root signature: {e}"))?;
+        stage_shader.release_program();
         m.warm_shader_ir(&container, keeps_bounds(&stage_shader.hash))
     }
 
-    fn build(
+    fn build(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, prebuild: bool) -> Option<MetalPipeline> {
+        let made = Self::build_whole(shaders, g, prebuild);
+        // Made or refused: nobody needs the programs' bytes for now (`WINMAC_LEAN_SHADERS`).
+        shaders.iter().for_each(|s| s.release_program());
+        made
+    }
+
+    fn build_whole(
         shaders: &[Arc<Shader>],
         g: Option<&GraphicsState>,
         prebuild: bool,
@@ -683,7 +694,7 @@ impl MetalPipeline {
         // Mesh outputs over Metal's 32 KiB: translated again together with
         // the pixel shader, as the D3D12 path does.
         if let Some(ms) = mesh.filter(|_| super::link_mesh_outputs())
-            && let Some(bytes) = winmac_shader::emit::mesh_outputs(&ms.translated()?.host.dxil).map(|o| o.bytes())
+            && let Some(bytes) = winmac_shader::emit::mesh_outputs(&ms.translated()?.dxil()).map(|o| o.bytes())
             && bytes > super::link_mesh_over()
             && let Some((ms, ps)) = super::translate_linked(ms, find("pixel").map(Arc::as_ref))
         {
@@ -706,11 +717,11 @@ impl MetalPipeline {
         let arguments = || {
             host.iter().map(|&(shader, v)| ArgumentPlan::new(shader, &layout.root.for_stage(v), prebuild)).collect()
         };
-        let container = |shader: &winmac_shader::emit::HostShader, v: Visibility| {
-            with_root_signature(&shader.dxil, &layout.root.for_stage(v).serialize())
-        };
+        let container = |dxil: &[u8], v: Visibility| with_root_signature(dxil, &layout.root.for_stage(v).serialize());
+        // The stages' programs, in the order of `host`: never `host.dxil`, which is empty when they wait on disk.
+        let code: Vec<super::Dxil<'_>> = stages.iter().map(|(s, _)| Some(s.translated()?.dxil())).collect::<Option<_>>()?;
         if compute.is_some() {
-            let c = match container(host[0].0, Visibility::All) {
+            let c = match container(&code[0], Visibility::All) {
                 Ok(c) => c,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "metal: a translated container would not take its root signature");
@@ -786,10 +797,10 @@ impl MetalPipeline {
             if stages[0].1 != Visibility::Vertex {
                 return refuse(1, "a rectangle list without a vertex shader", shaders);
             }
-            if host.get(1).is_some_and(|(ps, _)| winmac_shader::emit::needs_vertex_deltas(&ps.dxil)) {
+            if code.get(1).is_some_and(|ps| winmac_shader::emit::needs_vertex_deltas(ps)) {
                 return refuse(1, "non-provoking vertex values in a rectangle list", shaders);
             }
-            match winmac_shader::emit::rectangle_gs(&host[0].0.dxil) {
+            match winmac_shader::emit::rectangle_gs(&code[0]) {
                 Ok(gs) => Some(gs),
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "metal: no rectangle geometry shader");
@@ -816,14 +827,14 @@ impl MetalPipeline {
         // `WINMAC_CONSERVATIVE_GRID`: the geometry shader that covers every cell a volume touches.
         let grid = geometry.is_none()
             && conservative_grid_on()
-            && conservative_grid(&g.rasterizer, &targets, stages[0].1 == Visibility::Vertex, inputs.len(), host.get(1).map(|(ps, _)| ps.dxil.as_slice()));
+            && conservative_grid(&g.rasterizer, &targets, stages[0].1 == Visibility::Vertex, inputs.len(), code.get(1).map(|ps| ps.as_slice()));
         let geometry = if grid {
             let culled = match raster.cull {
                 1 => winmac_shader::emit::Culled::Front,
                 2 => winmac_shader::emit::Culled::Back,
                 _ => winmac_shader::emit::Culled::None,
             };
-            winmac_shader::emit::conservative_gs(&host[0].0.dxil, culled, raster.winding == 1, grid_layers())
+            winmac_shader::emit::conservative_gs(&code[0], culled, raster.winding == 1, grid_layers())
                 .inspect_err(|e| tracing::warn!(error = %e, ?shaders, "WINMAC_CONSERVATIVE_GRID: no geometry shader; drawn as before"))
                 .ok()
         } else {
@@ -849,8 +860,8 @@ impl MetalPipeline {
             options.reflection_limit = Some(limit.to_bits());
             let bytes = ps.container.lock().unwrap_or_else(|error| error.into_inner()).clone();
             let variant = super::translate("pixel", &bytes, Some(options)).0.ok()
-                .filter(|changed| changed.host.dxil != host[1].0.dxil)
-                .and_then(|changed| container(&changed.host, Visibility::Pixel).ok());
+                .filter(|changed| changed.host.dxil != *code[1])
+                .and_then(|changed| container(&changed.host.dxil, Visibility::Pixel).ok());
             tracing::info!(limit, ready = variant.is_some(), "WINMAC_GLASS_LIMIT: static glass pixel shader");
             variant
         } else {
@@ -1121,7 +1132,7 @@ mod tests {
                 view_marks: false,
                 host_reads: Default::default(),
             };
-            (Shader::for_test(name, crate::pipeline::Translated { host, used: Vec::new(), format: false }), v)
+            (Shader::for_test(name, crate::pipeline::Translated { host, used: Vec::new(), format: false, program: None }), v)
         };
         let stages = vec![
             stage("vertex", HwStage::Vs, Visibility::Vertex, 0x5a, vec![2], 3),
