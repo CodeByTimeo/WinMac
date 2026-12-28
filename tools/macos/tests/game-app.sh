@@ -53,6 +53,17 @@ for f in wine wine-preloader ntdll.so ws2_32.so; do same "$app/Contents/MacOS/$f
 test "$(readlink "$app/bin")" = "$prefix/bin"
 test ! -e "$prefix/bin/bin"
 
+# What Wine no longer has goes from the app as well, and only that: a folder, the icon and other links stay.
+mkdir "$app/Contents/MacOS/kept"
+rm "$unix/wine-preloader"; rmdir "$prefix/lib/wine/i386-windows" "$prefix/lib/external"
+make 'Test & Game' > /dev/null
+for f in Contents/MacOS/wine-preloader Contents/MacOS/i386-windows external; do test ! -e "$app/$f" && test ! -L "$app/$f"; done
+for f in Contents/MacOS/wine Contents/MacOS/x86_64-unix Contents/MacOS/kept bin share wine "$icon"; do test -e "$app/$f"; done
+
+# Another program of the same Wine is not swapped for its loader.
+echo other > "$prefix/bin/wine-other"
+if sh "$fixture/tools/macos/game-app.sh" "$prefix/bin/wine-other" 'Test & Game' 2> /dev/null; then echo "replaced the chosen program" >&2; exit 1; fi
+
 # Where a hard link cannot be made (Wine on another volume), the files are copied and kept up to date.
 mkdir "$fixture/stub"
 printf '#!/bin/sh\n[ "$1" = -sfn ] || exit 1\nexec /bin/ln "$@"\n' > "$fixture/stub/ln"
@@ -66,6 +77,24 @@ chmod +x "$fixture/stub/ln"
     echo rebuilt > "$unix/ntdll.so"
     make Copied > /dev/null
     cmp "$copied/ntdll.so" "$unix/ntdll.so"
+    # Two starts at once copy to files of their own, and none is left behind.
+    echo again > "$unix/ntdll.so"
+    pids=
+    for n in 1 2 3 4 5 6; do make Copied > /dev/null & pids="$pids $!"; done
+    for pid in $pids; do wait "$pid"; done
+    cmp "$copied/ntdll.so" "$unix/ntdll.so"
+    # A start stopped in the middle of a copy leaves none either, and the app keeps the file it had.
+    printf '#!/bin/sh\n: > "%s/copying"; sleep 1; exec /bin/cp "$@"\n' "$fixture" > "$fixture/stub/cp"
+    chmod +x "$fixture/stub/cp"
+    cp -p "$unix/ntdll.so" "$fixture/before"; rm -f "$fixture/copying"
+    echo newer > "$unix/ntdll.so"
+    sh "$fixture/tools/macos/game-app.sh" "$prefix/bin/wine" Copied > /dev/null & pid=$!
+    while [ ! -e "$fixture/copying" ]; do sleep 0.05; done
+    kill "$pid"
+    if wait "$pid"; then echo "a stopped start succeeded" >&2; exit 1; fi
+    cmp "$copied/ntdll.so" "$fixture/before"
+    rm "$fixture/stub/cp"
+    test -z "$(find "$fixture/target" -name '.game-app.*')"
 )
 
 for bad in ../x .hidden a/b; do
@@ -102,6 +131,12 @@ test -f "$app/$icon"
 codesign --verify "$app"
 test ! -e "$signed/Contents/Info.plist"
 make 'Test & Game' > /dev/null
+echo old > "$unix/old.so"; make 'Test & Game' > /dev/null; test -e "$out/lib/wine/aarch64-unix/old.so"
+rm "$unix/old.so" "$prefix/bin/wineserver"; make 'Test & Game' > /dev/null
+test ! -e "$out/lib/wine/aarch64-unix/old.so" && test ! -L "$out/bin/wineserver"
+codesign --verify "$app"
+echo other > "$prefix/bin/wine-other"
+if sh "$fixture/tools/macos/game-app.sh" "$prefix/bin/wine-other" 'Test & Game' 2> /dev/null; then echo "replaced the chosen program" >&2; exit 1; fi
 
 # No game folder, or a logo that is not an image: the app is made all the same.
 sh "$fixture/tools/macos/game-app.sh" "$prefix/bin/wine" 'Test & Game' > /dev/null

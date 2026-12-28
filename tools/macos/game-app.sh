@@ -25,7 +25,8 @@
 # leaves the signature valid (codesign --verify; only --strict objects to it).
 #
 # LSUIElement keeps Wine's helper processes (explorer.exe /desktop) out of the Dock; Wine makes a process a regular
-# app when it shows its first window. Nothing here deletes a folder: files that differ from Wine's are replaced.
+# app when it shows its first window. Files that differ from Wine's are replaced, and files and links Wine no longer has
+# are removed. Nothing here deletes a folder.
 set -e
 wine=$1
 name=${2:-WinMac Game}
@@ -38,11 +39,15 @@ root=$PWD
 prefix=$(cd "$(dirname "$wine")/.." && pwd -P)
 
 # Every start looks at every file, so a Wine rebuilt, signed again or copied in is taken over whole. A Wine on another
-# volume cannot be hard-linked: its files are copied, and put in place by a rename.
+# volume cannot be hard-linked: its files are copied, and put in place by a rename. Two starts at once each write a file
+# of their own, outside the app: codesign would refuse the app while a stranger's file is in it.
+new=
+trap 'rm -f "$new"' EXIT
+trap 'exit 1' HUP INT TERM
+own_file() { new=$(mktemp "$root/target/.game-app.XXXXXX"); }
 copy() {
     cmp -s "$1" "$2" && return
-    cp -p "$1" "$2.new"
-    mv -f "$2.new" "$2"
+    own_file && cp -p "$1" "$new" && mv -f "$new" "$2"
 }
 mirror() {
     [ "$1" -ef "$2" ] || ln -f "$1" "$2" 2>/dev/null || copy "$1" "$2"
@@ -53,7 +58,7 @@ mirror_files() {
     done
 }
 link() {
-    [ "$(readlink "$2" 2>/dev/null)" = "$1" ] || ln -sfn "$1" "$2"
+    [ "$(readlink "$2" 2>/dev/null)" = "$1" ] || ln -sfn "$1" "$2" || [ "$(readlink "$2")" = "$1" ]
 }
 # link_entries <folder> <into> <names to leave out>
 link_entries() {
@@ -61,10 +66,28 @@ link_entries() {
         case " $3 " in *" ${f##*/} "*) ;; *) link "$f" "$2/${f##*/}" ;; esac
     done
 }
+# prune <folder> <names to keep> <Wine folder>...: removes the files and links whose names are in none of the Wine folders.
+prune() {
+    into=$1 keep=$2
+    shift 2
+    for f in "$into"/*; do
+        [ -f "$f" ] || [ -L "$f" ] || continue
+        case " $keep " in *" ${f##*/} "*) continue ;; esac
+        for from in "$@"; do
+            [ ! -e "$from/${f##*/}" ] || continue 2
+        done
+        rm -f "$f"
+    done
+}
+# The app runs Wine's own loader, so another program chosen with WINE is not replaced by it without a word.
+only_loader() {
+    [ "$wine" -ef "$prefix/bin/wine" ] || { echo "game-app.sh: $wine is not the loader $prefix/bin/wine" >&2; exit 1; }
+}
 # write_plist <Contents folder> <bundle identifier> <more keys>
 write_plist() {
     xml_name=$(printf '%s' "$name" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    cat > "$1/Info.plist.new" <<PLIST
+    own_file
+    cat > "$new" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -81,7 +104,8 @@ write_plist() {
 $3
 </dict></plist>
 PLIST
-    mv -f "$1/Info.plist.new" "$1/Info.plist"
+    chmod 644 "$new"
+    mv -f "$new" "$1/Info.plist"
 }
 
 # set_icon <app>: without an image, or if it cannot be read, the app keeps the icon it has.
@@ -119,6 +143,7 @@ if [ -d "$prefix/lib/wine/aarch64-unix/wine.app" ]; then
         echo "game-app.sh: the signature of $signed covers an Info.plist that does not say it is a game" >&2
         exit 1
     fi
+    only_loader
     id=$(codesign -dv "$signed" 2>&1 | sed -n 's/^Identifier=//p')
     [ -n "$id" ] || { echo "game-app.sh: $signed is not signed" >&2; exit 1; }
     out="$root/target/game-app-arm64"
@@ -131,8 +156,10 @@ if [ -d "$prefix/lib/wine/aarch64-unix/wine.app" ]; then
     link_entries "$prefix/lib/wine" "$out/lib/wine" aarch64-unix
     mirror_files "$unix" "$out/lib/wine/aarch64-unix"
     for f in MacOS/wine _CodeSignature/CodeResources embedded.provisionprofile; do
-        [ ! -f "$signed/Contents/$f" ] || copy "$signed/Contents/$f" "$app/Contents/$f"
+        if [ -f "$signed/Contents/$f" ]; then copy "$signed/Contents/$f" "$app/Contents/$f"; else rm -f "$app/Contents/$f"; fi
     done
+    prune "$out" '' "$prefix"
+    for d in bin lib lib/wine lib/wine/aarch64-unix; do prune "$out/$d" '' "$prefix/$d"; done
     write_plist "$app/Contents" "$id" ''
     set_icon "$app"
     codesign --verify "$app" || { echo "game-app.sh: the signature of $app is not valid" >&2; exit 1; }
@@ -142,6 +169,7 @@ fi
 
 unix="$prefix/lib/wine/x86_64-unix"
 [ -f "$unix/ntdll.so" ] || { echo "game-app.sh: no ntdll.so in $unix" >&2; exit 1; }
+only_loader
 app="$root/target/$name.app"
 macos="$app/Contents/MacOS"
 mkdir -p "$macos" "$app/Contents/Resources"
@@ -150,9 +178,11 @@ link_entries "$prefix/lib/wine" "$macos" ''
 link_entries "$prefix/lib" "$app" ''
 link "$prefix/bin" "$app/bin"
 link "$prefix/share" "$app/share"
+prune "$macos" '' "$unix" "$prefix/lib/wine"
+prune "$app" "bin share $(printf 'Icon\r')" "$prefix/lib"
 icon=
 if [ -f "$root/WinMac.app/Contents/Resources/WinMac.icns" ]; then
-    cp "$root/WinMac.app/Contents/Resources/WinMac.icns" "$app/Contents/Resources/game.icns"
+    copy "$root/WinMac.app/Contents/Resources/WinMac.icns" "$app/Contents/Resources/game.icns"
     icon='<key>CFBundleIconFile</key><string>game</string>'
 fi
 write_plist "$app/Contents" local.winmac.game "$icon"

@@ -389,6 +389,14 @@ struct Settings: Codable {
         }
     }
 
+    // So could this one, and a custom value would win over the option's menu.
+    mutating func migrateGameApp() {
+        let key = "WINMAC_APP"
+        if let old = extra.removeValue(forKey: key), values[key] == nil, ["0", "1"].contains(old) {
+            values[key] = old
+        }
+    }
+
     static func validCustomKey(_ name: String) -> Bool {
         name.hasPrefix("WINMAC_") && name.utf8.count > 7 && name.utf8.dropFirst(7).allSatisfy {
             (65...90).contains($0) || (48...57).contains($0) || $0 == 95
@@ -945,6 +953,7 @@ struct LaunchProfile {
     func restore(_ data: Data?) -> Settings {
         var saved = data.flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? seed
         saved.migrateAspectRatio()
+        saved.migrateGameApp()
         saved.migratePad()
         if saved.values[renderQuality.id] == "balanced" { saved.values[renderQuality.id] = nil }
         return saved

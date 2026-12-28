@@ -16,6 +16,10 @@ case "${WINE:-}" in
     ''|/*) ;;
     *) WINE="$PWD/$WINE" ;;
 esac
+case "${WINMAC_APP_ICON:-}" in
+    ''|/*) ;;
+    *) WINMAC_APP_ICON="$PWD/$WINMAC_APP_ICON" ;;
+esac
 # Likewise a relative game path. A Z:\ path names no file here and passes as it is.
 for arg in "$@"; do
     case "$arg" in
