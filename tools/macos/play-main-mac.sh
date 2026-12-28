@@ -315,6 +315,11 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # they gave dark dots that crawl along the wires in motion, most at small sizes (#797, 1728x1080 on an M4 Pro). SPREAD
   # draws a wire at nine heights of a pixel, so a nearly level one does not change its weight in steps. 0 turns each off.
   d WINMAC_WIRE_OVERLAY_ONCE 1;     d WINMAC_WIRE_OVERLAY_SPREAD 1
+  # The wires glide from one row of pixels to the next instead of in steps (32 soft draws a wire), are no darker against an
+  # HDR sky than their width gives, and reach leaves and trunks without a gap: they stay whole in motion. Played on Apple
+  # family 9 (M3 Max) and family 10 (M5 Pro); not on families 7 and 8, and the GPU time is not measured.
+  # SMOOTH=0, KNEE=1 and EDGE=0 bring the old ones back.
+  d WINMAC_WIRE_OVERLAY_SMOOTH 1;   d WINMAC_WIRE_OVERLAY_KNEE 4;   d WINMAC_WIRE_OVERLAY_EDGE 1
   # Repair invalid motion with the title's camera, keeping valid vectors at depth edges.
   # The guard corrects outliers in generated frames when both rendered frames agree.
   # Only a caller-supplied switch takes precedence over settings.ini.
@@ -348,10 +353,6 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # family 10 (M5, M6): 0.3 to 0.9 ms a frame on a sunny deck, no cost seen in a busy street (24 GB M5 Pro, 27 Dec 2026;
   # an M6 is not measured). On the other families it comes with WINMAC_PRO_LOOK=1. 0 turns it off.
   if [ "$fg_family" = 1010 ]; then d WINMAC_FULL_SUN_SHADOWS 1; fi
-  # Overhead wires glide from one row of pixels to the next instead of in steps, and are no darker against an HDR sky than
-  # their width gives. Tried on an M3 Max only, so on Apple family 9 only. EDGE lets them reach leaves and trunks
-  # without a gap. SMOOTH=0, KNEE=1 and EDGE=0 bring the old ones back.
-  if [ "$fg_family" = 1009 ]; then d WINMAC_WIRE_OVERLAY_SMOOTH 1; d WINMAC_WIRE_OVERLAY_KNEE 4; d WINMAC_WIRE_OVERLAY_EDGE 1; fi
   # Apple family 9 (M3, M4) goes back to what v0.1.15 had for three switches measured on family 10 only. With v0.1.16's
   # values the Metal 4 queue reported GPU hangs there (iogpu=3) and whole Macs froze (#663: M3 Pro, M4 Pro; #241: M4 Max).
   # On the M4 Max the same save gave 29 GPU errors in 2.8 minutes with alias visibility on and none in 3.2 with it off,

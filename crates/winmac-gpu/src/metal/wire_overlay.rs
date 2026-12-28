@@ -50,7 +50,7 @@
 //!   grid, whose 3 heights make a nearly level wire change its weight in steps of a third.
 //! - `WINMAC_WIRE_OVERLAY_SMOOTH=1`: 32 draws of a wire spread over two pixels, most of them in the middle, so a wire thinner
 //!   than a pixel glides from one row to the next instead of jumping. As dark in all as before.
-//! - `WINMAC_WIRE_OVERLAY_KNEE` (read by the bridge): the curve a wire is blended in with HDR on (1).
+//! - `WINMAC_WIRE_OVERLAY_KNEE` (read by the bridge): the curve a wire is blended in with HDR on (1; the launcher: 4).
 //! - `WINMAC_WIRE_OVERLAY_JITTER=1|-1|0`: takes the upscaler's jitter out of the coverage (1), adds it
 //!   (-1) or leaves it (0).
 

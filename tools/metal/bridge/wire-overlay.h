@@ -262,7 +262,7 @@ static struct wire_resolve_params wire_resolve_args(const u64 *o)
         dark = v >= 0.0f && v <= 1.0f ? v : 0.2f;
     }
     wp.dark = dark;
-    // `WINMAC_WIRE_OVERLAY_KNEE=<0.05..64>` (1; the launcher: 4 on Apple family 9), HDR only: v / (knee + v) is the curve a wire is
+    // `WINMAC_WIRE_OVERLAY_KNEE=<0.05..64>` (1; the launcher: 4), HDR only: v / (knee + v) is the curve a wire is
     // blended in. HDR shows a bright sky far brighter than 1, so with 1 a wire thinner than a pixel came out much too dark.
     static float knee = -1.0f;
     if (knee < 0.0f) {
@@ -271,7 +271,7 @@ static struct wire_resolve_params wire_resolve_args(const u64 *o)
         knee = v >= 0.05f && v <= 64.0f ? v : 1.0f;
     }
     wp.knee = hdr_headroom() > 0.0 ? knee : 1.0f;
-    // `WINMAC_WIRE_OVERLAY_EDGE=1` (0; the launcher: 1 on Apple family 9): beside a leaf or a trunk a wire is hidden by the part
+    // `WINMAC_WIRE_OVERLAY_EDGE=1` (0; the launcher: 1): beside a leaf or a trunk a wire is hidden by the part
     // of the 4 depth pixels around that are in front of it, not in full by any one of them, which left gaps there.
     static int edge = -1;
     if (edge < 0) {
