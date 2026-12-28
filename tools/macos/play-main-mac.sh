@@ -385,6 +385,8 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   d WINMAC_DXIL_FAST_MATH 1
   d WINMAC_HALVES_FAST_FIRST 1
   d WINMAC_HALVES_GROUP_SKIP 1
+  # Lamps don't lose their light in black squares. Applies to: Apple family 9 (M3, M4), played on an M3 Max only; 0 turns it off.
+  if [ "$fg_family" = 1009 ]; then d WINMAC_CONSERVATIVE_GRID 1; fi
   d WINMAC_SHADER_CLEAN 1
   # On Apple family 7 (M1 and M1 Max) add only the two measured passes, 64 and 128.
   # Families 9 and 10 keep following the shader defaults.
