@@ -649,7 +649,13 @@ fn metal_prebuilt_tag() -> String {
         "WINMAC_CONSERVATIVE_GRID_LAYERS",
     ] {
         h.update(&[0]);
-        if let Ok(v) = std::env::var(var) {
+        // The programs that keep their bounds checks have a default list: a longer one makes other pipelines.
+        let value = if var == "WINMAC_METAL_BOUNDS_FOR" {
+            crate::title_defaults::switch(var)
+        } else {
+            std::env::var(var).ok()
+        };
+        if let Some(v) = value {
             if matches!(var, "WINMAC_SHADER_REPLACE_DIR" | "WINMAC_METAL_CACHE") {
                 h.update(canonical_path_for_hash(&v).as_bytes());
             } else {

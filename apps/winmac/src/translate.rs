@@ -496,6 +496,10 @@ fn warm_stamp(dir: &Path, pack: &Path) -> Option<PathBuf> {
     if winmac_gpu::full_reflections::on() {
         key.update(b"full reflections");
     }
+    // The default list of the programs that keep their bounds checks: a longer one makes other pipelines.
+    if let Some(list) = winmac_gpu::title_defaults::built_in().bounds_for {
+        key.update(list.as_bytes());
+    }
     if let Some(m) = winmac_gpu::pipeline::msc_lib_metadata() {
         key.update(&m.len().to_le_bytes());
         if let Ok(mod_t) = m.modified()

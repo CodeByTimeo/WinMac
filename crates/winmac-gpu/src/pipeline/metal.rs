@@ -524,7 +524,13 @@ impl MetalPipeline {
                 return None;
             };
             let containers = stage_containers(&self.stages, &self.layout)?;
-            match crate::metal::metal()?.render_pipeline(Program::Vertex(&containers[0]), Some(&containers[1]), &targets, &[]) {
+            match crate::metal::metal()?.render_pipeline_with(
+                Program::Vertex(&containers[0]),
+                Some(&containers[1]),
+                &targets,
+                &[],
+                self.stages.iter().any(|(s, _)| keeps_bounds(&s.hash)),
+            ) {
                 Ok(p) => {
                     tracing::info!(ms = started.elapsed().as_millis() as u64, "WINMAC_RAIN_LAYER: the drops' pipeline into the layer made");
                     Some(p.handle)
