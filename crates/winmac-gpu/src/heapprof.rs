@@ -127,10 +127,57 @@ fn site(frames: &[usize]) -> Option<usize> {
     None
 }
 
+/// The return addresses into our image on this thread's stack, from its top: every word there that points right behind a
+/// call instruction. No unwinder: Wine's takes locks of its own, and an allocation can happen with any lock held (on
+/// native ARM64 Wine a game with this profile stood still for good after 13 s). So a frame that is over can be in the
+/// list too; the call sites that hold much stand out all the same.
 #[cfg(windows)]
 fn stack(frames: &mut [usize; FRAMES]) -> usize {
-    // SAFETY: the buffer holds `FRAMES` pointers; the call walks this thread's own stack.
-    unsafe { windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(2, FRAMES as u32, frames.as_mut_ptr().cast(), std::ptr::null_mut()) as usize }
+    let (image, end) = (IMAGE[0].load(Relaxed), IMAGE[1].load(Relaxed));
+    let (top, base): (usize, usize);
+    // SAFETY: the stack pointer, and the stack's base out of this thread's own block.
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        std::arch::asm!("mov {}, rsp", "mov {}, gs:[8]", out(reg) top, out(reg) base, options(nostack, readonly, preserves_flags));
+        #[cfg(target_arch = "arm64ec")]
+        std::arch::asm!("mov {}, sp", "ldr {}, [x18, #8]", out(reg) top, out(reg) base, options(nostack, readonly));
+    }
+    let mut n = 0;
+    let mut at = top.next_multiple_of(8);
+    while at + 8 <= base && at < top + (12 << 10) && n < WALKED {
+        // SAFETY: between the stack pointer and the base: this thread's own committed stack.
+        let word = unsafe { (at as *const usize).read_volatile() };
+        // SAFETY: inside the image's code, past its first page.
+        if word >= image + 0x1010 && word < end && unsafe { behind_a_call(word) } {
+            frames[n] = word;
+            n += 1;
+        }
+        at += 8;
+    }
+    n
+}
+
+/// Stack words kept of a sample: few, or what is left over from calls that are done makes a site of its own each time.
+#[cfg(windows)]
+const WALKED: usize = 9;
+
+/// Our image's start and the end of its code, set before the profile is on.
+#[cfg(windows)]
+static IMAGE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+/// Whether the instruction before `at` is a call: `e8 rel32`, or `ff /2` with a register, or with memory in its usual lengths.
+///
+/// # Safety
+/// The seven bytes before `at` can be read.
+#[cfg(any(windows, test))]
+unsafe fn behind_a_call(at: usize) -> bool {
+    // SAFETY: the caller's promise.
+    let b = |back: usize| unsafe { ((at - back) as *const u8).read() };
+    let memory = |modrm: u8, mode: u8| modrm >> 6 == mode && (modrm >> 3) & 7 == 2;
+    b(5) == 0xE8
+        || (b(2) == 0xFF && (memory(b(1), 3) || memory(b(1), 0)))
+        || (b(3) == 0xFF && memory(b(2), 1))
+        || (b(6) == 0xFF && (memory(b(5), 2) || b(5) == 0x15))
 }
 
 #[cfg(not(windows))]
@@ -285,8 +332,22 @@ pub fn init() {
         Ok(kib) => kib,
     };
     INTERVAL.store(kib << 10, Relaxed);
+    #[cfg(windows)]
+    {
+        let (base, size) = image();
+        // SAFETY: the headers `image` read; SizeOfCode and BaseOfCode are 4 and 20 bytes into the optional header.
+        let code = unsafe {
+            let optional = base + (base as *const u8).add(0x3C).cast::<u32>().read_unaligned() as usize + 24;
+            ((optional + 20) as *const u32).read_unaligned() as usize + ((optional + 4) as *const u32).read_unaligned() as usize
+        };
+        IMAGE[0].store(base, Relaxed);
+        IMAGE[1].store(base + code.min(size), Relaxed);
+    }
     ON.store(true, Relaxed);
     tracing::info!("WINMAC_HEAP_PROFILE: our heap is counted, and a call stack sampled every {kib} KiB allocated; a line every 10 s (\"heap profile:\")");
+    if let Err(error) = std::thread::Builder::new().name("winmac heap profile".into()).spawn(reports) {
+        tracing::warn!(%error, "WINMAC_HEAP_PROFILE: no thread for the lines");
+    }
 }
 
 /// Our image's range, to tell its addresses as `winmac.exe+0x...`.
@@ -310,28 +371,27 @@ fn image() -> (usize, usize) {
     (0, 0)
 }
 
-/// The profile's lines, every ten seconds (called at each present).
-pub(crate) fn tick() {
-    if !ON.load(Relaxed) {
-        return;
+struct Last {
+    at: std::time::Instant,
+    live: Vec<i64>,
+    bytes: i64,
+}
+
+/// The profile's lines every ten seconds, on a thread of their own. They came from the presenting thread before, and
+/// on native ARM64 Wine the game stood still for good at the first of them (an M5 Pro, Apple family 10; which lock it
+/// waited for is not known). The view table's line, which takes that table's lock, is no longer asked for here.
+fn reports() {
+    let mut last = Last { at: std::time::Instant::now(), live: vec![0; SITES], bytes: 0 };
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        report(&mut last);
     }
-    struct Last {
-        at: std::time::Instant,
-        live: Vec<i64>,
-        bytes: i64,
-    }
-    static LAST: std::sync::Mutex<Option<Last>> = std::sync::Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+}
+
+fn report(last: &mut Last) {
     let now = std::time::Instant::now();
-    let last = last.get_or_insert_with(|| Last { at: now, live: vec![0; SITES], bytes: 0 });
-    if now.duration_since(last.at) < std::time::Duration::from_secs(10) {
-        return;
-    }
     let seconds = now.duration_since(last.at).as_secs_f64();
     last.at = now;
-    // The view table's line with it (its per-frame figures are per second here).
-    #[cfg(windows)]
-    crate::descriptor::log_views(seconds);
     let mib = |b: i64| b as f64 / 1048576.0;
     let bytes = LIVE[0].load(Relaxed);
     let classes: Vec<String> = CLASSES
@@ -383,11 +443,30 @@ pub(crate) fn tick() {
         );
     };
     sites.sort_by_key(|s| std::cmp::Reverse(s.1));
-    for (rank, s) in sites.iter().take(12).enumerate() {
+    for (rank, s) in sites.iter().take(150).enumerate() {
         say("holds", rank + 1, s);
     }
     sites.sort_by_key(|s| std::cmp::Reverse(s.2));
     for (rank, s) in sites.iter().take(8).filter(|s| s.2 > 0).enumerate() {
         say("grew", rank + 1, s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::behind_a_call;
+
+    #[test]
+    fn a_return_address_stands_behind_a_call() {
+        let calls: [&[u8]; 6] = [&[0x90, 0x90, 0xE8, 1, 2, 3, 4], &[0x90, 0x90, 0x90, 0x90, 0x90, 0xFF, 0xD0], &[0x90, 0x90, 0x90, 0x90, 0x41, 0xFF, 0xD3],
+            &[0x90, 0x90, 0x90, 0x90, 0xFF, 0x50, 0x18], &[0x90, 0xFF, 0x90, 0, 1, 0, 0], &[0x90, 0xFF, 0x15, 9, 9, 0, 0]];
+        for c in calls {
+            // SAFETY: seven bytes stand before the end.
+            assert!(unsafe { behind_a_call(c.as_ptr() as usize + 7) }, "{c:x?}");
+        }
+        for c in [[0x90u8; 7], [0x48, 0x89, 0x44, 0x24, 0x18, 0x31, 0xC0], [0x90, 0x90, 0x90, 0x90, 0x90, 0xFF, 0xE0]] {
+            // SAFETY: as above.
+            assert!(!unsafe { behind_a_call(c.as_ptr() as usize + 7) }, "{c:x?}");
+        }
     }
 }
