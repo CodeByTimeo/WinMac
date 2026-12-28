@@ -17,7 +17,9 @@
 //! Their arguments carry the upscaler's jitter, which the title only tells with the upscale, later in the frame.
 //! Taken out of the finished coverage, by a shift between pixels, it made every wire sharp in one frame and
 //! smeared over two pixels in another, and the wires flickered in the jitter's rhythm. So the draws are moved
-//! against the jitter the frame is expected to have, which repeats ([`Jitters`]).
+//! against the frame's jitter: the one its upscale was recorded with, or before that the one expected, as they repeat
+//! ([`Upscales`]). The title records a frame on several threads, its upscale at times before its wires, so which upscale
+//! comes next is only sure at submission: draws moved by another jitter are put right there ([`submitted`]).
 //!
 //! Right after the upscale, in submission order (`metal::queue`), a compute pass (`K_WIRE_RESOLVE`,
 //! tools/metal/bridge/wire-overlay.h) takes out what jitter is left in the coverage, drops what is behind
@@ -191,11 +193,7 @@ pub(crate) struct Cover {
 impl Cover {
     /// With a later wire pass of the same segment: the frame's first says where the wires are.
     pub(crate) fn joined(self, later: Cover) -> Cover {
-        if self.size != later.size {
-            return later;
-        }
-        STEADY[2].fetch_add(u64::from(self != later), Ordering::Relaxed);
-        self
+        if self.size != later.size { later } else { self }
     }
 }
 
@@ -221,14 +219,55 @@ impl Jitters {
     }
 }
 
-static JITTERS: Mutex<Jitters> = Mutex::new(Jitters(Vec::new()));
-/// Upscales whose coverage was drawn against their own jitter, against another, and wire passes that were moved unlike
-/// their frame's first.
+/// The upscales recorded and how many of them went to the GPU. They go in the order they are recorded in, but the frame's
+/// wires, recorded on another thread, may come before their upscale or after it.
+struct Upscales {
+    jitters: Jitters,
+    /// The number of the last one recorded (the first is 1), and of the last one submitted.
+    recorded: u64,
+    submitted: u64,
+}
+
+impl Upscales {
+    const fn new() -> Self {
+        Self { jitters: Jitters(Vec::new()), recorded: 0, submitted: 0 }
+    }
+
+    fn record(&mut self, jitter: [f32; 2]) -> u64 {
+        self.jitters.push(jitter);
+        self.recorded += 1;
+        self.recorded
+    }
+
+    fn submit(&mut self, number: u64) {
+        self.submitted = self.submitted.max(number);
+    }
+
+    /// The jitter of the next upscale to be submitted: its own if it is recorded, else the one expected.
+    fn coming(&self) -> Option<[f32; 2]> {
+        let waiting = self.recorded - self.submitted;
+        match usize::try_from(waiting).ok()? {
+            0 => self.jitters.next(),
+            n => self.jitters.0.len().checked_sub(n).map(|at| self.jitters.0[at]),
+        }
+    }
+}
+
+static UPSCALES: Mutex<Upscales> = Mutex::new(Upscales::new());
+/// Upscales whose coverage was drawn against their own jitter, against another, and segments whose wire draws were put
+/// right at submission.
 static STEADY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// An upscale is recorded with this jitter.
-pub(crate) fn upscaled(jitter: [f32; 2]) {
-    lock(&JITTERS).push(jitter);
+/// An upscale is recorded with this jitter; its number ([`Target::number`]).
+pub(crate) fn upscaled(jitter: [f32; 2]) -> u64 {
+    lock(&UPSCALES).record(jitter)
+}
+
+/// By how many output pixels the wires of the next upscale to be submitted are moved, `None` when it is not known.
+fn coming(last: &Target) -> Option<[f32; 2]> {
+    let cfg = config();
+    let j = lock(&UPSCALES).coming().filter(|_| cfg.steady)?;
+    Some(std::array::from_fn(|k| cfg.jitter * j[k] * last.output[k] as f32 / last.input[k].max(1) as f32))
 }
 
 /// Passes drawn, draws in them, and draws left out (no overlay pipeline, or not the main view's).
@@ -254,6 +293,8 @@ pub(crate) struct Target {
     pub(crate) output: [u32; 2],
     /// The upscaler's jitter (input pixels).
     pub(crate) jitter: [f32; 2],
+    /// Which upscale it is ([`upscaled`]).
+    pub(crate) number: u64,
     pub(crate) reversed: bool,
     pub(crate) near: f32,
 }
@@ -318,10 +359,7 @@ pub(crate) fn cover(s: &mut Stream, caps: &[Capture]) -> Option<Cover> {
     let (cov, depth) = targets(m, last.output)?;
     let cfg = config();
     let [ow, oh] = last.output;
-    let moved = match lock(&JITTERS).next().filter(|_| cfg.steady) {
-        Some(j) => std::array::from_fn(|k| cfg.jitter * j[k] * last.output[k] as f32 / last.input[k].max(1) as f32),
-        None => [0.0; 2],
-    };
+    let moved = coming(&last).unwrap_or_default();
     // struct WireArgs (wire-overlay.h): near, fade, weight, opacity, flags.
     let mut frag = [0u8; 32];
     put_f32(&mut frag, 0, last.near);
@@ -346,7 +384,7 @@ pub(crate) fn cover(s: &mut Stream, caps: &[Capture]) -> Option<Cover> {
         for &(ox, oy) in &cfg.samples {
             vps.clear();
             vps.extend(c.viewports.iter().map(|v| [v[0] * sx + ox - moved[0], v[1] * sy + oy - moved[1], v[2] * sx, v[3] * sy, v[4], v[5]]));
-            s.viewports(&vps);
+            s.wire_viewports(&vps, moved);
             s.append(&c.stream);
         }
     }
@@ -356,31 +394,39 @@ pub(crate) fn cover(s: &mut Stream, caps: &[Capture]) -> Option<Cover> {
     Some(Cover { size: last.output, moved })
 }
 
-/// A segment with wire passes goes to the GPU: what clears the targets before it, when it is the frame's first.
-pub(crate) fn submitted(cover: Cover) -> Option<Stream> {
+/// A segment with wire passes goes to the GPU: what clears the targets before it, when it is the frame's first, and by
+/// how much its wire draws are to be moved ([`Stream::move_wires`]).
+pub(crate) fn submitted(cover: Cover) -> (Option<Stream>, [f32; 2]) {
     let mut drawn = lock(&DRAWN);
     if let Some(d) = *drawn
         && d.size == cover.size
     {
-        STEADY[2].fetch_add(u64::from(d != cover), Ordering::Relaxed);
-        return None;
+        return (None, d.moved);
     }
     let size = cover.size;
-    let (cov, depth) = targets(super::metal()?, size)?;
-    *drawn = Some(cover);
+    let last = *lock(&LAST);
+    let moved = last.filter(|l| l.output == size).and_then(|l| coming(&l)).unwrap_or(cover.moved);
+    let Some((cov, depth)) = super::metal().and_then(|m| targets(m, size)) else { return (None, moved) };
+    *drawn = Some(Cover { size, moved });
     let clear = |t: Object| (Attachment { texture: t.handle, level: 0, slice: 0, load: 1, store: 0 }, [0.0; 4]);
     let mut s = Stream::default();
     s.barrier();
     s.pass(&[clear(cov), clear(depth)], None, None, (size[0], size[1]), 1, 1);
     s.end_pass();
     s.barrier();
-    Some(s)
+    (Some(s), moved)
+}
+
+/// A segment's wire draws were put right at submission.
+pub(crate) fn put_right() {
+    STEADY[2].fetch_add(1, Ordering::Relaxed);
 }
 
 /// Right after the upscale into `t`: what darkens its output by this frame's coverage, `None` without any.
 pub(crate) fn resolve(t: &Target) -> Option<Stream> {
     static N: AtomicU64 = AtomicU64::new(0);
     *lock(&LAST) = Some(*t);
+    lock(&UPSCALES).submit(t.number);
     if t.depth_resource_id != 0 && t.dst != 0 {
         RESOLVED.store(crate::frame::current(), Ordering::Relaxed);
     }
@@ -423,7 +469,7 @@ pub(crate) fn resolve(t: &Target) -> Option<Stream> {
             dropped = DROPPED.load(Ordering::Relaxed),
             steady = STEADY[0].load(Ordering::Relaxed),
             shifted = STEADY[1].load(Ordering::Relaxed),
-            mixed = STEADY[2].load(Ordering::Relaxed),
+            put_right = STEADY[2].load(Ordering::Relaxed),
             "WINMAC_WIRE_OVERLAY: wires drawn again"
         );
     }
@@ -512,6 +558,36 @@ mod tests {
             seen.push([0.123, 0.321]);
             assert!(period == 1 || seen.next().is_none(), "period {period}");
         }
+    }
+
+    #[test]
+    fn the_wires_go_by_their_own_upscale_whichever_is_recorded_first() {
+        let at = |k: u64| [(k % 24) as f32 / 24.0 - 0.5, (k * 7 % 24) as f32 / 24.0 - 0.5];
+        let mut u = Upscales::new();
+        for k in 0..200u64 {
+            // Every third frame records its upscale before its wires.
+            let early = k % 3 == 0;
+            let number = early.then(|| u.record(at(k)));
+            if early || k >= 48 {
+                assert_eq!(u.coming(), Some(at(k)), "frame {k}");
+            }
+            let number = number.unwrap_or_else(|| u.record(at(k)));
+            assert_eq!(u.coming(), Some(at(k)), "frame {k}, recorded");
+            // The next frame's is recorded too before this one goes.
+            if k % 5 == 4 {
+                let mut ahead = Upscales { jitters: Jitters(u.jitters.0.clone()), ..u };
+                ahead.record(at(k + 1));
+                assert_eq!(ahead.coming(), Some(at(k)), "frame {k}, with the next one recorded");
+                ahead.submit(number);
+                assert_eq!(ahead.coming(), Some(at(k + 1)), "frame {k}, gone");
+            }
+            u.submit(number);
+        }
+        // One that never went to the GPU is passed over once a later one goes.
+        u.record([0.25, 0.25]);
+        let later = u.record(at(200));
+        u.submit(later);
+        assert_eq!(u.recorded, u.submitted);
     }
 
     #[test]
