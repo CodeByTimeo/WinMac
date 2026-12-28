@@ -45,7 +45,8 @@ if [ -z "$arm64_cc" ]; then
     done
 fi
 
-xcrun -f metal >/dev/null 2>&1 || { echo "fsr4: Xcode's Metal toolchain is missing: xcodebuild -downloadComponent MetalToolchain" >&2; exit 1; }
+# Run, not just found: without the toolchain Xcode has a stand-in there that only says so.
+xcrun metal --version >/dev/null 2>&1 || { echo "fsr4: Xcode's Metal toolchain is missing: xcodebuild -downloadComponent MetalToolchain" >&2; exit 1; }
 # The Windows side of the bridge is a module without code of its own, the same in every bridge. Where there is no
 # compiler (the ready-built engine comes without developer tools), the engine's copy is taken.
 ready_dll="$repo/target/metal/x86_64-windows/winmac_metal.dll"
