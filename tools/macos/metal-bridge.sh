@@ -9320,7 +9320,7 @@ if [ "$clang_arch" = x86_64 ]; then
 else
     cp -f "$so" "$dylib"
 fi
-toolchain > "$out/x86_64-unix/winmac_metal.toolchain"
+[ ! -d "$out/x86_64-unix" ] || toolchain > "$out/x86_64-unix/winmac_metal.toolchain"
 [ "$cc" = none ] && exit 0
 
 "$cc" -O2 -shared -o "$dll_tmp" -x c - <<'C'

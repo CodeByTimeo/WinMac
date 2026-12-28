@@ -68,6 +68,8 @@ pub(crate) struct MetalPipeline {
     pub(crate) raster: Raster,
     /// Stage-local binding plans in the same order as `stages`.
     pub(crate) arguments: Vec<ArgumentPlan>,
+    /// For the containers a pipeline is made of again ([`stage_containers`]).
+    layout: Layout,
     pub(crate) stages: Vec<(Arc<Shader>, Visibility)>,
     /// A pipeline with a geometry program: its draw sizes. Its vertex
     /// program's arguments go to the object stage.
@@ -699,8 +701,8 @@ impl MetalPipeline {
         let host: Vec<(&winmac_shader::emit::HostShader, Visibility)> =
             stages.iter().map(|(s, v)| Some((&s.translated()?.host, *v))).collect::<Option<_>>()?;
         let layout = layout(&host, compute.is_some(), true);
-        // Only a ready pipeline needs plans. Drop the full layout once the
-        // containers and plans have both been built from the final stages.
+        // Only a ready pipeline needs plans, made when the
+        // stages are final.
         let arguments = || {
             host.iter().map(|&(shader, v)| ArgumentPlan::new(shader, &layout.root.for_stage(v), prebuild)).collect()
         };
@@ -743,6 +745,7 @@ impl MetalPipeline {
                     depth: 0,
                     raster: Raster::default(),
                     arguments: arguments(),
+                    layout,
                     stages,
                     geometry: None,
                     grid_plain: None,
@@ -933,6 +936,7 @@ impl MetalPipeline {
             depth,
             raster,
             arguments: arguments(),
+                    layout,
             stages,
             geometry: geometry.map(|_| pipeline.threads),
             grid_plain,
