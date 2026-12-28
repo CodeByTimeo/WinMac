@@ -6352,7 +6352,7 @@ mod tests {
     #[ignore = "requires the Metal bridge"]
     fn render_target_rectangles_reach_compute_after_transition() {
         use crate::metal::stream::{Indirect, Kind};
-        use crate::resource::test_texture_with_flags;
+        use crate::resource::test_texture_with;
 
         assert!(crate::metal::on(), "set WINMAC_GPU=metal");
         let m = crate::metal::metal().expect("Metal bridge (WINMAC_METAL_DLL, WINEDLLPATH)");
@@ -6362,7 +6362,7 @@ mod tests {
 
         let mut ordered = [false; 2];
         for (i, indirect) in [false, true].into_iter().enumerate() {
-            let res = test_texture_with_flags(4, 4, 10, 1, 5); // RGBA16_FLOAT, RENDER_TARGET | UNORDERED_ACCESS
+            let res = test_texture_with(4, 4, 10, 1, 5); // RGBA16_FLOAT, RENDER_TARGET | UNORDERED_ACCESS
             let mt = crate::metal::texture::texture(res).unwrap();
             let views = m.new_buffer(48).unwrap();
             let samplers = m.new_buffer(24).unwrap();
