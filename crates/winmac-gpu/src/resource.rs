@@ -1805,7 +1805,19 @@ pub(crate) fn title_texture(this: This) -> Option<(texture::Layout, usize, usize
     let [plane] = &t.planes[..] else {
         return None;
     };
+    let mut layout = plane.layout.clone();
     let size = usize::try_from(t.size).ok()?;
+    // The ocean's height map (R32_FLOAT, 256x256, SW_64KB_R_X) at a 64 KiB
+    // boundary is addressed with the console's pipes and packers.
+    // So is the river and pool water's R8_UNORM target.
+    const R32_FLOAT: u32 = 41;
+    const R8_UNORM: u32 = 61;
+    if crate::texback::water_xor() && matches!(r.desc.format, R32_FLOAT | R8_UNORM) && (r.data() as usize).is_multiple_of(65536) {
+        layout.configure_render_xor(match crate::console::current() {
+            crate::console::Console::SeriesS => texture::RenderPipeConfig::Pipes8Packers4,
+            crate::console::Console::SeriesX => texture::RenderPipeConfig::Pipes32Packers8,
+        });
+    }
     let room = match r.backing {
         Backing::Committed(ref memory) => Some(memory.layout.size()),
         // SAFETY: a placed resource holds its heap.
@@ -1819,7 +1831,7 @@ pub(crate) fn title_texture(this: This) -> Option<(texture::Layout, usize, usize
     if plane.layout.size > t.size || room.is_some_and(|room| size > room) {
         return None;
     }
-    Some((plane.layout.clone(), r.data() as usize, size))
+    Some((layout, r.data() as usize, size))
 }
 
 /// mac (`WINMAC_DEPTH_TOUCH_LOG`, `crate::depth_touch`): dimension, width,
@@ -4720,7 +4732,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    #[ignore = "requires the Metal bridge; set WINMAC_WATER_XOR=1 to test landing"]
+    #[ignore = "requires the Metal bridge"]
     fn metal_water_xor_lands_in_title_memory() {
         let m = crate::metal::metal().expect("Metal bridge");
         let desc = ResourceDesc { flags: RENDER_TARGET, ..texture(256, 256, 41, 1) };
@@ -4732,7 +4744,7 @@ mod tests {
         assert_eq!(at % 65536, 0);
         assert_eq!(size, 256 * 1024);
         let target = crate::texback::MetalTarget::new(image);
-        if !crate::switch::on("WINMAC_WATER_XOR") {
+        if !crate::texback::water_xor() {
             assert!(target.is_none());
             assert_eq!(slot::<Release>(image, 0x10)(image), 0);
             return;
