@@ -698,6 +698,20 @@ impl Metal {
         targets: &RenderTargets,
         inputs: &[VertexInput],
     ) -> Result<RenderPipeline, String> {
+        self.render_pipeline_with(first, fragment, targets, inputs, false)
+    }
+
+    /// [`Self::render_pipeline`]; with `keep_bounds` the stages' reads past a view's end give 0 also where
+    /// `WINMAC_METAL_BOUNDS=0` would leave the checks out (`WINMAC_METAL_BOUNDS_FOR`, kind flag
+    /// [`bridge::KEEP_BOUNDS`]).
+    pub(crate) fn render_pipeline_with(
+        &self,
+        first: Program<'_>,
+        fragment: Option<&[u8]>,
+        targets: &RenderTargets,
+        inputs: &[VertexInput],
+        keep_bounds: bool,
+    ) -> Result<RenderPipeline, String> {
         let mut input = [VertexInput::default(); 16];
         for (to, from) in input.iter_mut().zip(inputs) {
             *to = *from;
@@ -709,7 +723,7 @@ impl Metal {
         };
         let mesh = kind == 2;
         let mut a = bridge::GraphicsArgs {
-            kind: kind | cached_kind(),
+            kind: kind | cached_kind() | if keep_bounds { bridge::KEEP_BOUNDS } else { 0 },
             first: first.as_ptr() as u64,
             first_len: first.len() as u64,
             geometry: geometry.map_or(0, |g| g.as_ptr() as u64),
