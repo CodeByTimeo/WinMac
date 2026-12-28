@@ -405,6 +405,13 @@ struct LauncherTests {
         settings.extra[aspect] = "1"
         settings.migrateAspectRatio()
         precondition(settings.extra[aspect] == nil && settings.environment[aspect] == nil)
+        // A WINMAC_APP added by hand before it was an option becomes the option, so that Off in its menu turns it off.
+        var byHand = Settings()
+        byHand.extra = ["WINMAC_APP": "1"]
+        var app = try LaunchProfile().restore(try JSONEncoder().encode(byHand))
+        precondition(app.extra["WINMAC_APP"] == nil && app.environment["WINMAC_APP"] == "1")
+        app.values["WINMAC_APP"] = "0"
+        precondition(app.environment["WINMAC_APP"] == "0")
         precondition(settings.problem(root: repo) == nil)
         var candidate = settings
         let link = temp.appendingPathComponent("Player's Game Link.EXE")
