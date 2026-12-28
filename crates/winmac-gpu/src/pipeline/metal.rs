@@ -32,7 +32,7 @@ use super::d3d12_types::*;
 
 use super::Shader;
 use super::host::{GraphicsState, QUADS, RECTANGLES, host_blend};
-use super::layout::layout;
+use super::layout::{Layout, layout};
 use crate::metal::format::{self, mtl};
 #[cfg(windows)]
 use crate::metal::stream::GeometrySizes;
