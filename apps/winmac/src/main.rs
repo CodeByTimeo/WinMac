@@ -27,6 +27,10 @@ mod mods;
 // The title's mip streaming replaced whole (`WINMAC_MIPS_ON_CARD`).
 #[cfg(windows)]
 mod mips;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod mixer_filter;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod path_table;
 mod effects_at_source;
 #[cfg(any(windows, target_os = "macos"))]
 mod prebuild;
@@ -46,6 +50,8 @@ mod pager;
 mod subrender;
 // Where each patch of the title's code takes its table from: the profile, else built in.
 mod tables;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod title_code;
 #[cfg(any(windows, target_os = "macos"))]
 mod translate;
 #[cfg(windows)]

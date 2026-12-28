@@ -855,6 +855,14 @@ pub fn run(
     // Four rewrites of hot title code (`WINMAC_HOT_CODE`).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { winmac_loader::hot_code::install(image.base(), image.info().size_of_image as usize) };
+    // Hot functions of the title replaced by quicker ones that do the same (`WINMAC_PATH_TABLE=1`,
+    // `WINMAC_MIXER_FILTER=1`).
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe {
+        let size = image.info().size_of_image as usize;
+        crate::path_table::install(image.base(), size);
+        crate::mixer_filter::install(image.base(), size);
+    }
     // The title's search for hidden objects with less work (`WINMAC_HIDDEN_CHECK=1`).
     // SAFETY: the mapped title image; no title thread runs yet.
     #[cfg(target_arch = "x86_64")]
