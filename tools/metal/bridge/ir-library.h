@@ -56,8 +56,9 @@ static id<MTLLibrary> ir_load_file(NSString *path, uint32_t magic, NSString **ou
         if (map != MAP_FAILED) {
             id<MTLLibrary> lib = ir_library(map, length, magic, ^{ munmap(map, length); }, out_entry, out_reflected);
             if (lib) {
-                atomic_fetch_add(&lean_mapped, 1);
-                atomic_fetch_add(&lean_mapped_bytes, length);
+                u64 n = atomic_fetch_add(&lean_mapped, 1) + 1, bytes = atomic_fetch_add(&lean_mapped_bytes, length) + length;
+                if ((n & (n - 1)) == 0 || n % 1000 == 0) // 1, 2, 4 ... and every 1,000th
+                    fprintf(stderr, "winmac_metal: %llu converted libraries mapped from their files, %llu MiB not copied (WINMAC_LEAN_SHADERS)\n", n, bytes >> 20);
             }
             return lib;
         }
