@@ -16,6 +16,8 @@ cd "$ROOT"
 say() { print -P "%F{cyan}==>%f $*"; }
 warn() { print -P "%F{yellow}note:%f $*" >&2; }
 die() { print -P "%F{red}error:%f $*" >&2; exit 1; }
+# Compilers join folders with colons, so one in a folder's name ends the build after half an hour with an unclear error (#824).
+[[ $ROOT != *:* ]] || die "a folder in this path has a colon (:) or, in Finder, a slash (/) in its name, which the build tools cannot read. Rename it and start again: $ROOT"
 
 seeded_rosetta_cache=0
 
