@@ -6501,7 +6501,8 @@ mod tests {
         let words = [0x100u32, 0, 0, 0];
         let stride = 16u32;
 
-        // Simulate an RTAS refresh queuing a late GPU K_COPY for `slot`.
+        // Simulate an RTAS refresh queuing a late GPU K_COPY for `slot` (ours: no other test's submission takes it).
+        let taking = crate::metal::queue::taking_patches();
         heap.set_structure_slot(slot, Some((0x1_0000_0000, rtas_entry.gpu)));
         heap.set_slot(slot, rtas_entry, None, true, None);
         assert_ne!(heap.late_bits[0].load(Ordering::Acquire) & (1u64 << slot), 0);
@@ -6519,6 +6520,7 @@ mod tests {
             assert_eq!(m.errors(), errs0, "Metal error on late RTAS overwrite test");
             drop(st);
         }
+        drop(taking);
         assert_eq!(unsafe { heap.entries.add(slot as usize).read() }, tex_entry);
     }
 }
