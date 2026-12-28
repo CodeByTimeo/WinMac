@@ -105,7 +105,8 @@ impl Shard {
 /// The site of the stack `frames`, made if new; `None` with the table full.
 fn site(frames: &[usize]) -> Option<usize> {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    for &f in frames {
+    // The nearest ones alone tell a site: farther up, leftovers would make each sample one of its own.
+    for &f in frames.iter().take(4) {
         hash = (hash ^ f as u64).wrapping_mul(0x0000_0100_0000_01B3);
     }
     let hash = hash | 1;
@@ -127,25 +128,25 @@ fn site(frames: &[usize]) -> Option<usize> {
     None
 }
 
-/// The return addresses into our image on this thread's stack, from its top: every word there that points right behind a
+/// The return addresses into our image on this thread's stack, from `from` up: every word there that points right behind a
 /// call instruction. No unwinder: Wine's takes locks of its own, and an allocation can happen with any lock held (on
 /// native ARM64 Wine a game with this profile stood still for good after 13 s). So a frame that is over can be in the
 /// list too; the call sites that hold much stand out all the same.
 #[cfg(windows)]
-fn stack(frames: &mut [usize; FRAMES]) -> usize {
+fn stack(frames: &mut [usize; FRAMES], from: usize) -> usize {
     let (image, end) = (IMAGE[0].load(Relaxed), IMAGE[1].load(Relaxed));
-    let (top, base): (usize, usize);
-    // SAFETY: the stack pointer, and the stack's base out of this thread's own block.
+    let base: usize;
+    // SAFETY: the stack's base out of this thread's own block.
     unsafe {
         #[cfg(target_arch = "x86_64")]
-        std::arch::asm!("mov {}, rsp", "mov {}, gs:[8]", out(reg) top, out(reg) base, options(nostack, readonly, preserves_flags));
+        std::arch::asm!("mov {}, gs:[8]", out(reg) base, options(nostack, readonly, preserves_flags));
         #[cfg(target_arch = "arm64ec")]
-        std::arch::asm!("mov {}, sp", "ldr {}, [x18, #8]", out(reg) top, out(reg) base, options(nostack, readonly));
+        std::arch::asm!("ldr {}, [x18, #8]", out(reg) base, options(nostack, readonly));
     }
     let mut n = 0;
-    let mut at = top.next_multiple_of(8);
-    while at + 8 <= base && at < top + (12 << 10) && n < WALKED {
-        // SAFETY: between the stack pointer and the base: this thread's own committed stack.
+    let mut at = from.next_multiple_of(8);
+    while at + 8 <= base && at < from + (64 << 10) && n < WALKED {
+        // SAFETY: between a place in use on this thread's stack and its base: committed.
         let word = unsafe { (at as *const usize).read_volatile() };
         // SAFETY: inside the image's code, past its first page.
         if word >= image + 0x1010 && word < end && unsafe { behind_a_call(word) } {
@@ -181,11 +182,12 @@ unsafe fn behind_a_call(at: usize) -> bool {
 }
 
 #[cfg(not(windows))]
-fn stack(_: &mut [usize; FRAMES]) -> usize {
+fn stack(_: &mut [usize; FRAMES], _: usize) -> usize {
     0
 }
 
-fn made(p: *mut u8, size: usize) {
+/// `from`: a place on the stack of the call into the allocator. Below it are only words the allocator itself left.
+fn made(p: *mut u8, size: usize, from: usize) {
     let class = &CLASSES[(size.max(1).ilog2() as usize).min(47)];
     LIVE[0].fetch_add(size as i64, Relaxed);
     LIVE[1].fetch_add(1, Relaxed);
@@ -197,7 +199,7 @@ fn made(p: *mut u8, size: usize) {
         return;
     }
     let mut frames = [0usize; FRAMES];
-    let n = stack(&mut frames);
+    let n = stack(&mut frames, from);
     let Some(index) = site(&frames[..n]) else {
         DROPPED[1].fetch_add(1, Relaxed);
         return;
@@ -277,7 +279,7 @@ unsafe impl GlobalAlloc for HeapProfile {
         // SAFETY: the caller's layout, passed on.
         let p = unsafe { System.alloc(layout) };
         if ON.load(Relaxed) && !p.is_null() {
-            made(p, layout.size());
+            made(p, layout.size(), std::ptr::from_ref(&layout) as usize);
         }
         p
     }
@@ -286,7 +288,7 @@ unsafe impl GlobalAlloc for HeapProfile {
         // SAFETY: as above.
         let p = unsafe { System.alloc_zeroed(layout) };
         if ON.load(Relaxed) && !p.is_null() {
-            made(p, layout.size());
+            made(p, layout.size(), std::ptr::from_ref(&layout) as usize);
         }
         p
     }
@@ -309,9 +311,9 @@ unsafe impl GlobalAlloc for HeapProfile {
         let q = unsafe { System.realloc(p, layout, size) };
         if on {
             if q.is_null() {
-                made(p, layout.size());
+                made(p, layout.size(), std::ptr::from_ref(&layout) as usize);
             } else {
-                made(q, size);
+                made(q, size, std::ptr::from_ref(&layout) as usize);
             }
         }
         q
