@@ -46,6 +46,9 @@
 //!   moves, the more the smaller the render size. Fades at 250 metres instead of 140 then.
 //! - `WINMAC_WIRE_OVERLAY_SPREAD=1`: the 9 draws of a wire at 9 different heights and sides of the pixel instead of a 3x3
 //!   grid, whose 3 heights make a nearly level wire change its weight in steps of a third.
+//! - `WINMAC_WIRE_OVERLAY_SMOOTH=1`: 32 draws of a wire spread over two pixels, most of them in the middle, so a wire thinner
+//!   than a pixel glides from one row to the next instead of jumping. As dark in all as before.
+//! - `WINMAC_WIRE_OVERLAY_KNEE` (read by the bridge): the curve a wire is blended in with HDR on (1).
 //! - `WINMAC_WIRE_OVERLAY_JITTER=1|-1|0`: takes the upscaler's jitter out of the coverage (1), adds it
 //!   (-1) or leaves it (0).
 
@@ -99,7 +102,7 @@ fn config() -> &'static Config {
             opacity: env_f32("WINMAC_WIRE_OVERLAY_OPACITY").map_or(4.0, |o| o.max(0.0)),
             steady: std::env::var("WINMAC_WIRE_OVERLAY_STEADY").map_or(true, |v| v.trim() != "0"),
             once,
-            samples: if crate::switch::on("WINMAC_WIRE_OVERLAY_SPREAD") && n > 4 { spread_offsets() } else { sample_offsets(n) },
+            samples: if crate::switch::on("WINMAC_WIRE_OVERLAY_SMOOTH") && n > 4 { smooth_offsets() } else if crate::switch::on("WINMAC_WIRE_OVERLAY_SPREAD") && n > 4 { spread_offsets() } else { sample_offsets(n) },
         };
         if c.on {
             tracing::info!(
@@ -135,6 +138,14 @@ fn sample_offsets(n: u32) -> Vec<(f32, f32)> {
 /// `WINMAC_WIRE_OVERLAY_SPREAD`: 9 offsets of which no two share a row or a column of a 9x9 grid over the pixel.
 fn spread_offsets() -> Vec<(f32, f32)> {
     [4u8, 8, 2, 6, 0, 5, 1, 7, 3].iter().enumerate().map(|(x, &y)| ((x as f32 - 4.0) / 9.0, (f32::from(y) - 4.0) / 9.0)).collect()
+}
+
+/// `WINMAC_WIRE_OVERLAY_SMOOTH`: 32 offsets whose density falls evenly from the pixel's centre to nothing one pixel away, so
+/// what a wire loses in one row it gains in the next. No two share a height or a side, and they lie on no steep line together:
+/// a wire along one would be dark in one place and gone in the next.
+fn smooth_offsets() -> Vec<(f32, f32)> {
+    let tent = |u: f32| if u < 0.5 { (2.0 * u).sqrt() - 1.0 } else { 1.0 - (2.0 * (1.0 - u)).sqrt() };
+    (0..32u32).map(|i| (tent((i as f32 + 0.5) / 32.0), tent(((i * 13 % 32) as f32 + 0.5) / 32.0))).collect()
 }
 
 /// The frame of the last [`resolve`] that had something to draw over.
@@ -431,6 +442,35 @@ mod tests {
             let mut v: Vec<i32> = o.iter().map(|p| (axis(p) * 9.0).round() as i32).collect();
             v.sort_unstable();
             assert_eq!(v, (-4..=4).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_smooth_wire_keeps_its_weight_and_glides_between_rows() {
+        let o = smooth_offsets();
+        assert_eq!(o.len(), 32);
+        assert!(o.iter().all(|p| p.0.abs() < 1.0 && p.1.abs() < 1.0));
+        // A level wire 0.4 pixels wide at height `at`: how dark each row gets, and where the wire seems to be.
+        for k in 0..20 {
+            let at = k as f32 / 20.0;
+            let rows: Vec<f32> = (-3..=3).map(|y| o.iter().filter(|p| (at + p.1 - y as f32).abs() < 0.2).count() as f32 / 32.0).collect();
+            let sum: f32 = rows.iter().sum();
+            let seen = rows.iter().zip(-3..=3).map(|(r, y)| r * y as f32).sum::<f32>() / sum;
+            assert!((sum - 0.4).abs() < 0.08, "at {at}: weight {sum}");
+            assert!((seen - at).abs() < 0.15, "at {at}: seen at {seen}");
+        }
+    }
+
+    #[test]
+    fn a_sloping_wire_keeps_its_weight_wherever_it_lies() {
+        let o = smooth_offsets();
+        for slope in [-3.0f32, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.0] {
+            // 0.4 pixels high, over all rows of one column.
+            for k in 0..20 {
+                let at = k as f32 / 20.0;
+                let sum = (-6..=6).flat_map(|y| o.iter().map(move |p| y as f32 + p.1 - slope * p.0)).filter(|h| (h - at).abs() < 0.2).count() as f32 / 32.0;
+                assert!((sum - 0.4).abs() < 0.22, "slope {slope} at {at}: weight {sum}");
+            }
         }
     }
 
