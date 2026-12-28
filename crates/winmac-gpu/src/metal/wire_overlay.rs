@@ -141,10 +141,11 @@ fn spread_offsets() -> Vec<(f32, f32)> {
 }
 
 /// `WINMAC_WIRE_OVERLAY_SMOOTH`: 32 offsets whose density falls evenly from the pixel's centre to nothing one pixel away, so
-/// what a wire loses in one row it gains in the next. No two share a height or a side.
+/// what a wire loses in one row it gains in the next. No two share a height or a side, and they lie on no steep line together:
+/// a wire along one would be dark in one place and gone in the next.
 fn smooth_offsets() -> Vec<(f32, f32)> {
     let tent = |u: f32| if u < 0.5 { (2.0 * u).sqrt() - 1.0 } else { 1.0 - (2.0 * (1.0 - u)).sqrt() };
-    (0..32u32).map(|i| (tent((i as f32 + 0.5) / 32.0), tent(((i * 3 + 1) % 32) as f32 / 32.0 + 1.0 / 64.0))).collect()
+    (0..32u32).map(|i| (tent((i as f32 + 0.5) / 32.0), tent(((i * 13 % 32) as f32 + 0.5) / 32.0))).collect()
 }
 
 /// The frame of the last [`resolve`] that had something to draw over.
@@ -457,6 +458,19 @@ mod tests {
             let seen = rows.iter().zip(-3..=3).map(|(r, y)| r * y as f32).sum::<f32>() / sum;
             assert!((sum - 0.4).abs() < 0.08, "at {at}: weight {sum}");
             assert!((seen - at).abs() < 0.15, "at {at}: seen at {seen}");
+        }
+    }
+
+    #[test]
+    fn a_sloping_wire_keeps_its_weight_wherever_it_lies() {
+        let o = smooth_offsets();
+        for slope in [-3.0f32, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 3.0] {
+            // 0.4 pixels high, over all rows of one column.
+            for k in 0..20 {
+                let at = k as f32 / 20.0;
+                let sum = (-6..=6).flat_map(|y| o.iter().map(move |p| y as f32 + p.1 - slope * p.0)).filter(|h| (h - at).abs() < 0.2).count() as f32 / 32.0;
+                assert!((sum - 0.4).abs() < 0.22, "slope {slope} at {at}: weight {sum}");
+            }
         }
     }
 
