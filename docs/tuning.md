@@ -878,6 +878,10 @@ Fixes that depend on the chip are marked by Apple GPU family (M1 is 7, M2 is 8, 
 
 More switches, and the problems they solve: [macos.md](macos.md).
 
+Set `WINMAC_METAL_RT_PACKED=1` to test a specialized copy kernel for tightly packed,
+untransformed Float3 positions. Other geometry uses the general decoder. The
+switch defaults to off.
+### Packed RT position copies
 ## Reading Metal 4 compute timings
 
 On Metal 4 the compute total can include upscaling and frame generation (#20).
