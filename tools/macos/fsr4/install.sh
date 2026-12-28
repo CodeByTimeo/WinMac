@@ -70,8 +70,7 @@ if [ -d "$root/src" ]; then
     fi
 else
     # An empty folder may stand there; in another one the release would land beside what it holds, where nothing looks.
-    rmdir "$root" 2>/dev/null || true
-    if [ -e "$root" ]; then
+    if [ -n "$(ls -A "$root" 2>/dev/null)" ]; then
         echo "fsr4: $root is there and is not the port: name an empty or a new folder in WINMAC_FSR4_ROOT" >&2
         exit 1
     fi
@@ -82,6 +81,7 @@ else
     [ "$(shasum -a 256 "$tmp/fsr4.zip" | cut -d' ' -f1)" = "$sha" ] || { echo "fsr4: the download does not match its checksum" >&2; exit 1; }
     unzip -q "$tmp/fsr4.zip" -d "$tmp/x"
     mkdir -p "$(dirname "$root")"
+    rmdir "$root" 2>/dev/null || true
     mv "$tmp/x/fsr4-mac-v$port-crossover" "$root"
 fi
 

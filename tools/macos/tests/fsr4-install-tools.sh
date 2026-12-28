@@ -29,5 +29,5 @@ into full
 [ ! -e "$tmp/asked" ] && grep -q 'is not the port' "$tmp/said" && [ "$(cat "$tmp/full/file")" = mine ] ||
     { cat "$tmp/said"; echo "FAIL: a folder that holds something else was taken"; exit 1; }
 into empty
-[ -e "$tmp/asked" ] && [ ! -e "$tmp/empty" ] || { cat "$tmp/said"; echo "FAIL: an empty folder was not taken"; exit 1; }
+[ -e "$tmp/asked" ] && [ -d "$tmp/empty" ] || { cat "$tmp/said"; echo "FAIL: an empty folder was not taken, or a failed download removed it"; exit 1; }
 echo "PASS fsr4-install-tools"
