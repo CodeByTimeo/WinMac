@@ -70,6 +70,24 @@ run && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "download"; }
 echo damaged >> "$tmp/www/WinMac-engine-v9.8.7.tar.xz"; rm -rf "${HOME:?}/Library"
 ! run || fail "a damaged download was accepted"
 grep -q 'checksum' "$tmp/log" && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "damaged download"; }
+# Another image than Apple's toolkit: said in words, the app shows them.
+hdiutil create -quiet -srcfolder "$tmp/www" -volname other "$tmp/other.dmg"
+! run --archive "$tmp/one.tar.xz" --dmg "$tmp/other.dmg" || fail "another image was accepted"
+grep -q "^error: other.dmg is not Apple's Game Porting Toolkit" "$tmp/log" && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "no word about the wrong image"; }
+clean
+# A server that does not say how large the engine is: no percentage, but the download goes on.
+printf '#!/bin/sh\ncase "$1" in -fsSLI) exit 22 ;; esac\nexec /usr/bin/curl "$@"\n' > "$tmp/bin/curl"
+chmod +x "$tmp/bin/curl"
+cp "$tmp/two.tar.xz" "$tmp/www/WinMac-engine-v9.8.7.tar.xz"; rm -rf "${HOME:?}/Library"
+run && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "a download without a known size"; }
+rm "$tmp/bin/curl"
+# A slow download: each percentage once, or the lines push the step out of the end of the log that the app reads.
+printf '#!/bin/sh\nif [ "$4" = -C ]; then head -c 200 "${8#file://}" > "$7"; sleep 4; fi\nexec /usr/bin/curl "$@"\n' > "$tmp/bin/curl"
+chmod +x "$tmp/bin/curl"
+rm -rf "${HOME:?}/Library"
+run && [ "$(mark)" = two ] || { cat "$tmp/log"; fail "a slow download"; }
+rm "$tmp/bin/curl"
+grep -q '^PROGRESS' "$tmp/log" && [ -z "$(grep '^PROGRESS' "$tmp/log" | uniq -d)" ] || { cat "$tmp/log"; fail "a percentage was printed twice"; }
 rm "$HOME"/Downloads/*.dmg
 ! run --archive "$tmp/one.tar.xz" || fail "no toolkit"
 grep -q 'Game Porting Toolkit' "$tmp/log" || fail "toolkit message"
