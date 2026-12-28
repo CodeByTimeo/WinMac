@@ -4320,9 +4320,6 @@ mod tests {
             }
         }
     }
-    }
-
-    #[test]
 
     #[test]
     fn detile_mt_switch_defaults_on_and_disables_on_zero() {
