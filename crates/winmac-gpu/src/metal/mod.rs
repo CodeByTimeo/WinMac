@@ -37,6 +37,8 @@ pub(crate) mod wide_small;
 pub(crate) mod wire_overlay;
 #[cfg(all(test, windows, winmac_dxc_metal))]
 mod frame_cost;
+// `WINMAC_HAIR_BLUR`: less of the title's blur over hair.
+pub(crate) mod hair_blur;
 // `WINMAC_RAIN_LAYER`: falling rain goes over the picture after the upscale.
 #[cfg(windows)]
 pub(crate) mod rain_layer;
