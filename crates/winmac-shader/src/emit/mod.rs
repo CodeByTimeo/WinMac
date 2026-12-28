@@ -341,6 +341,7 @@ mod memory_tests;
 mod mesh_probe_tests;
 mod mesh_size;
 mod meshexact;
+pub use meshexact::mesh_exact_enabled;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 mod view_end;
