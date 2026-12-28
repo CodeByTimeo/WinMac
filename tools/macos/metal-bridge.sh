@@ -3993,9 +3993,11 @@ static NTSTATUS make_graphics(void *p)
 {
     struct graphics_args *a = p;
     only_cached = (a->kind & ONLY_CACHED) != 0;
-    not_cached = keep_bounds = 0;
+    not_cached = 0;
+    // WINMAC_METAL_BOUNDS_FOR names render programs too: every stage of this pipeline keeps its bounds checks.
+    keep_bounds = (a->kind & KEEP_BOUNDS) != 0;
     int wire = (a->kind & WIRE_OVERLAY) != 0;
-    a->kind &= ~(ONLY_CACHED | WIRE_OVERLAY);
+    a->kind &= ~(ONLY_CACHED | WIRE_OVERLAY | KEEP_BOUNDS);
     @autoreleasepool {
         u64 t = now_ns();
         NSString *json = nil;
