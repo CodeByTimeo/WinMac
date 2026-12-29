@@ -67,7 +67,7 @@ Once setup finishes, open **Play** and choose how the game should run. One of th
    ```
 3. **Open WinMac.app** in the WinMac folder. Choose your own game’s `.exe` outside the repository, review the launch options and click **Play game**. If the executable is in a subfolder, select the main game folder under **Setup**. Skip to step 5 for the first start.
 
-   Already set up? Double-click **Build Launcher.command** in Finder to build or update the app by itself. Keep the app beside `setup.sh`. You can drag it to the Dock. It saves your choices locally, passes the game folder directly to Wine and leaves `winmac.toml` alone. **Default** follows the launch scripts and game settings. **All switches** explains every switch of the scripts and guides. **Log** shows recent output and a copyable command. Turn on the log under **Settings → While you play** to keep the full log in `bench-logs/`.
+   Already set up? Double-click **Build Launcher.command** in Finder to build or update the app by itself. Keep the app beside `setup.sh`. You can drag it to the Dock. It saves your choices locally, passes the game folder directly to Wine and leaves `winmac.toml` alone. **Default** follows the launch scripts and game settings. **All switches** explains every switch of the scripts and guides. **Log** shows recent output and a copyable command. Turn on the log under **Settings → Game** to keep the full log in `bench-logs/`.
 
    **For command-line play**, setup makes `winmac.toml` from `winmac.example.toml`: set `game_dir` in it to your game folder (outside this repository). `tools/macos/winmac.sh config` shows what was read.
    The patches WinMac places in the title's code (the streaming pager, mip streaming, the recording threads, the lookup guard and others) take their offsets from tables built in for the supported build; every patch compares the bytes it replaces first, so another build is left as it is. A **title profile** (a TOML file of those offsets, `crates/winmac-core/src/profile.rs`) takes their place where it has a section, You need none to play. Name one with `title_profile` in `winmac.toml` (or `WINMAC_TITLE_PROFILE`), or put it in `<data_dir>/profiles/`; the start-up line `title profile` says whether it was found and matches your executable, and each patch's line says `from the profile` or `built in`.
@@ -125,6 +125,7 @@ Everything below has a working default; change it only if your Mac or your taste
 | What | How | Default |
 |---|---|---|
 | **Settings menu over the game** | **F10** (fn+F10 on a Mac keyboard), or a pad's **View + Menu** together | on (`WINMAC_SETTINGS_MENU=0` turns it off) |
+| **Skip intro** | **WinMac.app → Settings → Game → Skip intro**, or `WINMAC_SKIP_INTRO=1` before launch | off |
 | **Ray-traced lighting** | `RAYS=compute` before the launcher: the title's own ray programs. No shader files are needed. See [Lighting modes](#lighting-modes) for every mode, its command and which to choose | off: the stand-in lighting |
 | **Aspect ratio** (native Metal) | **Settings → Aspect ratio** in WinMac.app. Select **Stretch to fill** or set `WINMAC_METAL_ASPECT_16_9=0` to use the whole screen. | Fit 16:9 with black bars where needed |
 | **Render quality** | **Settings → Render quality** or `WINMAC_UPSCALER_MODE=quality` for the game’s original render size | Balanced (58%) |
@@ -235,6 +236,8 @@ Each entry says which Macs it applies to, by chip and Apple GPU family: M1 is fa
 **Applies to** native Metal with a non-16:9 output (#491). Reported on M5 (Apple family 10). Tested on M1 Max (Apple family 7) only.
 
 Set `WINMAC_VIDEO_ASPECT=1` to centre the startup videos in their original 16:9 shape. The bars are above and below on a 16:10 screen and on the sides on an ultrawide screen. The setting is off by default. Set it to `0` to restore the original stretch.
+
+The [Skip intro](docs/tuning.md#1-pick-a-launcher) option can also skip the opening movie. Tested on Apple family 10 (base M5) only.
 
 ### HUD flicker with HDR10 and frame generation
 

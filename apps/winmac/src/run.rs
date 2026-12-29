@@ -762,6 +762,8 @@ pub fn run(
     }
     let exe_name = exe.file_name().unwrap_or_default().to_string_lossy();
     show(&exe_name, image.bind_imports(&with_dlls, policy)?);
+    // SAFETY: the title's imports are bound and its threads have not started.
+    unsafe { crate::skip_intro::install(&image) };
     // SAFETY: bound, before any title thread starts. The vehicle observer
     // checks the code locations and the call before installing.
     unsafe { vehicle_notch::install(&image) };

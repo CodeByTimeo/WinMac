@@ -44,6 +44,8 @@ mod rain_volume;
 mod replay;
 mod run;
 mod shader;
+#[cfg(windows)]
+mod skip_intro;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod slot_lock;
 #[cfg(windows)]
