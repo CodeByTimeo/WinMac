@@ -202,7 +202,7 @@ static void fg_ui_note_present(id<MTLTexture> src, BOOL split); // fg-ui-split.h
 static BOOL fg_ui_split_env(BOOL proj, const char *uopt)
 {
     // Opt-in: on main the split ran only with M5 projection. Unset stays off on every chip until it is
-    // measured per Apple family (an FG-on run on M5, family 10, was 0.8 fps slower with it on by default).
+    // measured per Apple family (on M5, family 10, it was slower with frame generation).
     if (proj) return YES;
     if (!uopt || !uopt[0]) return NO;
     return strcmp(uopt, "1") == 0 || strcasecmp(uopt, "on") == 0 || strcasecmp(uopt, "true") == 0;
@@ -3322,16 +3322,15 @@ static uint64_t ir_compat_flags(void)
     if (family < 1010) flags |= 32;
     if (!native_lod_bias_on()) flags |= 8;
     if (native_samples) flags |= 32;
-    // mac: no bounds checks on Apple 10; WINMAC_METAL_BOUNDS=1 keeps them. On a
-    // 16 GB M5 with hardware rays, street walk at 960x544: GPU 64.7 to 62 ms a frame, 15.2 to 15.4-15.5 fps, the
-    // tenth percentile 13.0-13.6 to 14.1-14.7; no GPU errors in six runs. Apple 7 to 9 keep them.
+    // mac: no bounds checks on Apple 10; WINMAC_METAL_BOUNDS=1 keeps them. No GPU
+    // errors in six runs on a 16 GB M5. Apple 7 to 9 keep them.
     static int bounds = -1;
     if (bounds < 0) { const char *e = getenv("WINMAC_METAL_BOUNDS"); bounds = e ? strcmp(e, "0") != 0 : family < 1010; }
     if (!bounds && !keep_bounds) flags &= ~(uint64_t)1;
     // mac: WINMAC_NAN_BITS=1 leaves 0x200 (DisableNanInfOptimization) out, so the converter optimises as if no
     // value were a NaN or an infinity. The translation then makes its NaN tests on the bits
-    // (winmac_shader::emit::Options::nan_bits), which that optimisation cannot fold. M5 Pro, hardware rays, full
-    // crowds: GPU the same by day, 0.5-0.7 ms less a frame by night.
+    // (winmac_shader::emit::Options::nan_bits), which that optimisation cannot fold. Measured on
+    // Apple family 10 only.
     static int nan_bits = -1;
     if (nan_bits < 0) { const char *e = getenv("WINMAC_NAN_BITS"); nan_bits = e && strcmp(e, "1") == 0; }
     if (nan_bits) flags &= ~(uint64_t)0x200;
