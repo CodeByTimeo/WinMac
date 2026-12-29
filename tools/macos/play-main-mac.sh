@@ -353,6 +353,21 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # family 10 (M5, M6): 0.3 to 0.9 ms a frame on a sunny deck, no cost seen in a busy street (24 GB M5 Pro, 27 Dec 2026;
   # an M6 is not measured). On the other families it comes with WINMAC_PRO_LOOK=1. 0 turns it off.
   if [ "$fg_family" = 1010 ]; then d WINMAC_FULL_SUN_SHADOWS 1; fi
+  # Processor work of the title and of WinMac's own threads done in a shorter way, with the same results: pauses without
+  # a Wine timer, two yields in the middle of a frame left out, the search for hidden objects, bone matrices, the path
+  # search's table and the sound mixer's filters. Those that replace the title's code act on the supported build only.
+  # On for every Apple family, as nothing in them depends on the GPU; run on family 10 (M5 Pro) only. 0 turns each off.
+  d WINMAC_SLEEP_PLAIN 1;       d WINMAC_TASK_YIELDS 1
+  d WINMAC_HIDDEN_CHECK 1;      d WINMAC_BONE_MATRICES 1
+  d WINMAC_PATH_TABLE 1;        d WINMAC_MIXER_FILTER 1
+  d WINMAC_DETAIL_WITH_INPUT 1
+  # Copies between depth textures and their twins run as one group, a scratch buffer is not cleared before it is written
+  # whole, and the estimated light uses cheaper maths and wider groups. Apple family 10 only: not tried on 7 to 9 here,
+  # where a default for the Metal 4 queue taken from family 10 has hung the GPU before (#663). 0 turns each off.
+  if [ "$fg_family" = 1010 ]; then
+    d WINMAC_METAL_TWIN_JOIN 1;           d WINMAC_METAL_BLIT_SCRATCH 1
+    d WINMAC_METAL_AMBIENT_FAST_TRIG 1;   d WINMAC_METAL_AMBIENT_CACHED_GROUPS 1
+  fi
   # Apple family 9 (M3, M4) goes back to what v0.1.15 had for three switches measured on family 10 only. With v0.1.16's
   # values the Metal 4 queue reported GPU hangs there (iogpu=3) and whole Macs froze (#663: M3 Pro, M4 Pro; #241: M4 Max).
   # On the M4 Max the same save gave 29 GPU errors in 2.8 minutes with alias visibility on and none in 3.2 with it off,
