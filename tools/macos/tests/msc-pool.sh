@@ -78,3 +78,44 @@ OBJC
 /usr/bin/clang -fobjc-arc -iquote tools/metal/bridge -framework Foundation -framework Metal \
     "$tmp/workers_test.m" -o "$tmp/workers_test"
 "$tmp/workers_test"
+
+# 5. A worker that crashes on a shader refuses it (0): converting it here would crash the title the same way.
+# One that was only killed says nothing about the shader (-1), and the next request gets a new worker.
+cat > "$tmp/fake_worker.c" <<'C'
+#include <signal.h>
+#define main real_main
+#include "msc-worker.c"
+#undef main
+int main(void) {
+    int fd = MSC_SOCK_FD;
+    uint32_t ready = MSC_READY_MAGIC;
+    struct msc_req_hdr req;
+    char kind = 0;
+    (void)real_main;
+    signal(SIGSEGV, SIG_DFL);
+    if (write_all(fd, &ready, sizeof(ready)) != 1) return 1;
+    if (read_all(fd, &req, sizeof(req)) != 1 || read_all(fd, &kind, 1) != 1) return 1;
+    kill(getpid(), kind == 'S' ? SIGSEGV : SIGKILL);
+    return 1;
+}
+C
+/usr/bin/clang -iquote tools/metal/bridge "$tmp/fake_worker.c" -o "$tmp/winmac-msc-worker"
+sed '/^int main(void) {$/,$d' "$tmp/workers_test.m" > "$tmp/crash_test.m"
+cat >> "$tmp/crash_test.m" <<'OBJC'
+static int converted(const char *shader, char *err) {
+    NSMutableData *bytes = nil;
+    NSString *entry = nil, *json = nil;
+    err[0] = 0;
+    return msc_pool_convert((u64)(uintptr_t)shader, 1, 0, 0, 1009, 0, 0, &bytes, &entry, &json, err, 128);
+}
+int main(void) {
+    char err[128];
+    assert(converted("S", err) == 0 && strstr(err, "crashed"));
+    assert(converted("K", err) == -1);
+    assert(converted("S", err) == 0 && strstr(err, "crashed"));
+    return 0;
+}
+OBJC
+/usr/bin/clang -fobjc-arc -iquote tools/metal/bridge -framework Foundation -framework Metal \
+    "$tmp/crash_test.m" -o "$tmp/crash_test"
+WINMAC_MSC_WORKERS=1 WINMAC_MSC_LIB="$tmp/fake_worker.c" "$tmp/crash_test"
