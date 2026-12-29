@@ -81,6 +81,7 @@ OBJC
 
 # 5. A worker that crashes on a shader refuses it (0): converting it here would crash the title the same way.
 # One that was only killed says nothing about the shader (-1), and the next request gets a new worker.
+# One that crashes after its answer (L) says nothing about the next shader, which a new worker gets.
 cat > "$tmp/fake_worker.c" <<'C'
 #include <signal.h>
 #define main real_main
@@ -94,8 +95,11 @@ int main(void) {
     (void)real_main;
     signal(SIGSEGV, SIG_DFL);
     if (write_all(fd, &ready, sizeof(ready)) != 1) return 1;
-    if (read_all(fd, &req, sizeof(req)) != 1 || read_all(fd, &kind, 1) != 1) return 1;
-    kill(getpid(), kind == 'S' ? SIGSEGV : SIGKILL);
+    while (read_all(fd, &req, sizeof(req)) == 1 && read_all(fd, &kind, 1) == 1) {
+        if (kind == 'S' || kind == 'K') kill(getpid(), kind == 'S' ? SIGSEGV : SIGKILL);
+        send_err(fd, "answered");
+        if (kind == 'L') kill(getpid(), SIGSEGV);
+    }
     return 1;
 }
 C
@@ -113,6 +117,11 @@ int main(void) {
     assert(converted("S", err) == 0 && strstr(err, "crashed"));
     assert(converted("K", err) == -1);
     assert(converted("S", err) == 0 && strstr(err, "crashed"));
+    for (int i = 0; i < 20; i++) {
+        assert(converted("L", err) == 0 && strstr(err, "answered"));
+        assert(converted("G", err) == 0 && strstr(err, "answered"));
+        assert(converted("S", err) == 0 && strstr(err, "crashed")); // on a used worker
+    }
     return 0;
 }
 OBJC
