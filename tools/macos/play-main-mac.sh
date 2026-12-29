@@ -342,9 +342,9 @@ if [ "${WINMAC_GPU:-}" = metal ]; then
   # The sun's shadow for every pixel, by the title's own programs for it: edges in the sun lose their teeth. On Apple
   # family 10 (M5, M6), where it costs little (an M6 is not measured). On the other families it comes with WINMAC_PRO_LOOK=1. 0 turns it off.
   if [ "$fg_family" = 1010 ]; then d WINMAC_FULL_SUN_SHADOWS 1; fi
-  # Indirect dispatches from the title's own arguments, the encoder ended first where the arguments may have just been
-  # written (5): on for Apple family 10 (M5, M6), where far trees and buildings stayed steady in play on an M5 Pro. 1 made
-  # them blink there. The other families take the clamp (0); on family 8 repro-native.sh may have set 4 before this.
+  # Indirect dispatches from the title's own arguments, but for the first behind a WINMAC_DRAIN_BEFORE commit (the meshlet
+  # cull), which keeps the clamp (5): on for Apple family 10 (M5, M6), where far trees and buildings stayed steady in play
+  # on an M5 Pro. 1 runs that one directly too and made them blink there. The other families take the clamp (0); on family 8 repro-native.sh may have set 4 before this.
   if [ "$fg_family" = 1010 ]; then d WINMAC_METAL_DIRECT_INDIRECT_COMPUTE 5; else d WINMAC_METAL_DIRECT_INDIRECT_COMPUTE 0; fi
   # Processor work of the title and of WinMac's own threads done in a shorter way, with the same results: pauses without
   # a Wine timer, two yields in the middle of a frame left out, the search for hidden objects, bone matrices, the path
