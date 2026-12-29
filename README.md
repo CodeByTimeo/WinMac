@@ -381,6 +381,7 @@ On some Macs (reported on M3 Max and M4 Max), far trees, forests and buildings v
   ```
 
 - **v0.1.8 and older**, which do not have that switch: use `WINMAC_DRAIN_BEFORE=4fb41636` in the same place. It does the same thing.
+- **To try instead, without the wait for the GPU:** `WINMAC_MTL4_ALIAS_VISIBILITY=0 WINMAC_MTL4_ALIAS_BEFORE=1` in the same place. Measured on one M3 and one M5 Max only ([what it does](docs/tuning.md)).
 
 What it costs: nothing measurable on an M3 Max (24.1 fps with it, 21 to 26 fps without). On a 24 GB M5 Pro with hardware rays, FSR 4 and frame generation at 1920x1080, it took the game from 25.1 fps to between 20.7 and 22.1 fps. If you do not see the blinking, leave it off.
 

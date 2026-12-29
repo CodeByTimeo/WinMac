@@ -182,7 +182,7 @@ typedef uint32_t NTSTATUS;
 typedef uint64_t u64;
 
 // Raised whenever an entry, an argument struct or a stream command changes.
-#define ABI 43
+#define ABI 44
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -9244,6 +9244,7 @@ static NTSTATUS archive_stats(void *p)
 
 #include "memory-writable.h" // 31
 #include "release-batch.h" // 32
+#include "alias-before.h" // 33
 __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     init_ct,
     nop_ct,
@@ -9278,6 +9279,7 @@ __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     hdr_display,
     memory_writable,
     release_batch,
+    alias_named,
 };
 OBJC
 /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
