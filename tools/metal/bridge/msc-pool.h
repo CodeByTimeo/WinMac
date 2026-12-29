@@ -384,10 +384,15 @@ static int msc_pool_convert(u64 dxil, u64 len, int mode, int dual, int family,
     int res = -1;
     NSMutableData *lib_data = nil;
     // A used worker may also have died cleaning up after the shader before: only a new one says that it was this one.
-    BOOL used;
+    BOOL used, crashed = NO;
 again:
     used = slot.fd >= 0;
     if (!used && !msc_slot_spawn(&slot)) {
+        // No new worker to ask: it may have been this shader, so it is not tried in this process.
+        if (crashed) {
+            snprintf(err, errlen, "the converter crashed and did not start again");
+            res = 0;
+        }
         goto release_slot;
     }
 
@@ -403,7 +408,10 @@ again:
     };
     if (msc_io_write_all(slot.fd, &req, sizeof(req)) != 1
         || msc_io_write_all(slot.fd, (const void *)(uintptr_t)dxil, (size_t)len) != 1) {
-        if (msc_slot_close_reap(&slot, 1) && used) goto again;
+        if (msc_slot_close_reap(&slot, 1) && used) {
+            crashed = YES;
+            goto again;
+        }
         goto release_slot;
     }
 
@@ -411,7 +419,10 @@ again:
     if (msc_io_read_all(slot.fd, &resp, sizeof(resp)) != 1 || resp.magic != MSC_RESP_MAGIC) {
         // The converter died on this shader. In this process it would take the title down with it.
         if (msc_slot_close_reap(&slot, 1)) {
-            if (used) goto again;
+            if (used) {
+                crashed = YES;
+                goto again;
+            }
             snprintf(err, errlen, "the converter crashed on it");
             res = 0;
         }

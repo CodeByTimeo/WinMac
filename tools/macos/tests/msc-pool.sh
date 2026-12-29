@@ -122,6 +122,10 @@ int main(void) {
         assert(converted("G", err) == 0 && strstr(err, "answered"));
         assert(converted("S", err) == 0 && strstr(err, "crashed")); // on a used worker
     }
+    assert(converted("G", err) == 0 && strstr(err, "answered"));
+    snprintf(msc_worker_bin, sizeof(msc_worker_bin), "/nonexistent");
+    assert(converted("S", err) == 0 && strstr(err, "did not start")); // and no new one to be had
+    assert(converted("G", err) == -1);
     return 0;
 }
 OBJC
