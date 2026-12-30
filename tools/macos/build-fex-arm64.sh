@@ -150,8 +150,12 @@ fi
 
 # 4. Configure and build ARM64EC PE translator (`libarm64ecfex.dll`).
 HOST_PAGE_SIZE="$(getconf PAGESIZE)"
-if [[ ! -f $OUT/build-arm64ec/build.ninja ]]; then
+# CMake writes the real path of llvm-mingw into the build folder, also when it is given the one through $ALIAS. Once
+# this checkout is moved or renamed, ninja stops at the old path on every run (#869): start the folder again then.
+if [[ ! -f $OUT/build-arm64ec/build.ninja ]] ||
+   ! grep -qF -- "=${LLVM_MINGW:A}/bin/" "$OUT/build-arm64ec/CMakeCache.txt" 2> /dev/null; then
     echo "configuring FEX ARM64EC translator"
+    rm -rf "${OUT:?}/build-arm64ec"
     cmake -G Ninja -S "$SRC" -B "$OUT/build-arm64ec" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
