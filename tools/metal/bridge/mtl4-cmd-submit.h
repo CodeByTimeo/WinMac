@@ -47,6 +47,7 @@ static int mtl4_alias_mode(void)
 // A queue barrier covers only the encoder that sends it and those of its stages, so writes of compute are owed to the
 // next compute encoder (`mtl4_alias_due`) and to the next pass (`mtl4_alias_due_cpass`) apart, as those of a pass are.
 static int mtl4_alias_due = 0, mtl4_alias_due_cpass = 0, mtl4_alias_due_render = 0, mtl4_alias_due_pass = 0;
+#include "alias-before.h"
 
 static void mtl4_dispatch_clamp_batch(
     id<MTL4ComputeCommandEncoder> ce4, id<MTL4ArgumentTable> at_c,
@@ -558,6 +559,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         ce4 = [cb4 computeCommandEncoder]; \
         if (!ce4) { ok = 0; break; } \
         barrier_chains_reset(); \
+        alias_opened_at = at; \
         [ce4 setArgumentTable:at_c]; \
         [ce4 waitForFence:mtl4_fence beforeEncoderStages:M4_CE_ALL3]; \
         if (mtl4_rfence_armed) [ce4 waitForFence:mtl4_rfence beforeEncoderStages:M4_CE_ALL3]; \
@@ -784,6 +786,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                     }
                     gt_cur->calls++;
                 }
+                M4_ALIAS_BEFORE(o[0]);
                 if (cur_cpipe != o[0]) {
                     [ce4 setComputePipelineState:OBJ(o[0])];
                     cur_cpipe = o[0];
@@ -1243,6 +1246,7 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
                         if (profile_cpu && serial_compute == 2) atomic_fetch_add(&bar_auto, 1);
                         compute_dirty = 0;
                     }
+                    M4_ALIAS_BEFORE(o[8]);
                     if (cur_cpipe != o[8]) {
                         [ce4 setComputePipelineState:OBJ(o[8])];
                         cur_cpipe = o[8];
@@ -3660,7 +3664,11 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         free(rect_offs);
 
         if (!ok) {
-            if (cb_open) [cb4 endCommandBuffer];
+            if (cb_open) {
+                [cb4 endCommandBuffer];
+                // Its barriers never run: what they were for is owed again.
+                mtl4_alias_due = mtl4_alias_due_cpass = mtl4_alias_due_render = mtl4_alias_due_pass = 1;
+            }
             if (mid_committed) {
                 u64 err_serial = ++last_serial;
                 atomic_store_explicit(&mtl4_last_serial_pub, err_serial, memory_order_release);

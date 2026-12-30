@@ -182,7 +182,7 @@ typedef uint32_t NTSTATUS;
 typedef uint64_t u64;
 
 // Raised whenever an entry, an argument struct or a stream command changes.
-#define ABI 43
+#define ABI 44
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -3127,6 +3127,7 @@ struct release_args { u64 handle; };
 #include "release-kind.h"
 #include "direct-textures.h"
 #include "pipeline-stats.h"
+#include "alias-before.h"
 // Bumped whenever a heap-backed texture is released or a texture heap is
 // pruned, invalidating cached "heap too full" hints in `alloc_private_texture`.
 static _Atomic u64 tex_heap_free_gen = 1;
@@ -3139,6 +3140,7 @@ static NTSTATUS release_handle(void *p)
     if (view_pool_release(a->handle)) return 0;
     conc_drop(a->handle);
     (void)ps_take(a->handle);
+    alias_forget(a->handle);
     shadowRelease(a->handle);
     pass_reuse_release(a->handle);
     @autoreleasepool {
@@ -9277,6 +9279,7 @@ __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     hdr_display,
     memory_writable,
     release_batch,
+    alias_named,
 };
 OBJC
 /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
