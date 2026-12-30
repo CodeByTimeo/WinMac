@@ -698,6 +698,13 @@ pub fn run(
     });
     println!("console        {}", winmac_hle::console::current().name());
     if winmac_gpu::pro_look::on() {
+        crate::title_render::pro_targets(
+            image.base(),
+            image.info().size_of_image as usize,
+            series_s,
+            output_size,
+            over_ultrawide || ultrawide_env,
+        )?;
         println!(
             "pro look       on: the title's picture settings turned up (WINMAC_PRO_LOOK=1), {}{}",
             if winmac_gpu::pro_look::rays() { "those of its rays too" } else { "but for those of its rays, which this run doesn't trace" },
