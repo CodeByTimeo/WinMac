@@ -350,7 +350,7 @@ if [ "$WINE_IS_ARM64" = 1 ]; then
     # Without AFP the translator does not write FPCR each time the title calls Windows or WinMac code.
     # Apple family 9 (M3 and M4): measured on an M4 only.
     case "$(sysctl -n machdep.cpu.brand_string 2>/dev/null)" in
-        "Apple M3"*|"Apple M4"*) export FEX_HOSTFEATURES="${FEX_HOSTFEATURES:-disableafp}" ;;
+        "Apple M3"*|"Apple M4"*) export FEX_HOSTFEATURES="${FEX_HOSTFEATURES-disableafp}" ;;
     esac
 else
     export WINEPREFIX="${WINEPREFIX:-$ROOT/target/wineprefix-play}"
