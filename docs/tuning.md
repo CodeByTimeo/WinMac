@@ -30,7 +30,9 @@ In the launcher’s **All switches** page, search for `WINMAC_SKIP_CPU_CHECK`, e
 
 The launchers press Enter on the first screens (20, 30 and 40 s in) so a start reaches the menu by itself. `WINMAC_KEYS=` (empty) turns that off.
 
-Intro movies: `WINMAC_SKIP_MOVIES=all` tells the game its Bink movies are not there, so it goes on without them. A list of file names picks some (`WINMAC_SKIP_MOVIES=intro*.bk2,logo.bk2`; `*` is any run of letters, case is ignored). Each movie the game opens is logged once with its name (`a Bink movie opened`), so a `play-logged.sh` log shows which to list. Off by default: a game may wait for a movie it cannot open. If a start hangs at a black screen with it on, unset it.
+Turn on **Skip intro** under **WinMac.app → Settings → Game**, or set `WINMAC_SKIP_INTRO=1` before the launcher. On the next launch of the supported build, the opening movie jumps to its final frame as playback starts. It is off by default. Set it back to **Off** or `0` to play the intro again. Tested on Apple family 10 (base M5) only.
+
+For loose Bink movie files, `WINMAC_SKIP_MOVIES=all` tells the game the files are missing. A list of file names picks some (`WINMAC_SKIP_MOVIES=intro*.bk2,logo.bk2`; `*` matches any run of characters, ignoring case). Each loose movie the game opens is logged once with its name (`a Bink movie opened`), so a `play-logged.sh` log shows which to list. This switch is off by default. If a start hangs at a black screen with it on, unset it.
 
 ---
 
