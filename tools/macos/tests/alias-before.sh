@@ -14,11 +14,20 @@ static void want(int ok, const char *what) { if (!ok && !failed) printf("FAILED:
 int main(void)
 {
     want(!alias_is_named(0) && !alias_is_named(7), "nothing is named with the switch off");
-    alias_name(7); alias_name(9); alias_name(7); alias_name(0);
-    want(alias_named_n == 2, "a pipeline is named once, and 0 is none");
+    want(alias_name(7) && alias_name(9) && alias_name(7) && !alias_name(0), "a pipeline is named, and 0 is none");
     want(alias_is_named(7) && alias_is_named(9) && !alias_is_named(8) && !alias_is_named(0), "the named ones and no other");
-    for (int i = 0; i < 2 * ALIAS_NAMED_MAX; i++) alias_name(100 + i);
-    want(alias_named_n == ALIAS_NAMED_MAX && alias_is_named(7), "a full list takes no more and keeps what it has");
+    alias_forget(7);
+    want(alias_is_named(7), "handed out twice, released once: still named");
+    alias_forget(7); alias_forget(8); alias_forget(0);
+    want(!alias_is_named(7) && alias_is_named(9) && !alias_is_named(0), "a released pipeline's address names nothing");
+    for (int i = 0; i < 10 * ALIAS_NAMED_MAX; i++) {
+        want(alias_name(100 + i) && alias_is_named(100 + i), "released ones leave their place to later ones");
+        alias_forget(100 + i);
+    }
+    int taken = 1; // 9
+    while (taken <= ALIAS_NAMED_MAX && alias_name(1000 + taken)) taken++;
+    want(taken == ALIAS_NAMED_MAX && !alias_is_named(1000 + taken), "a full list says so");
+    want(alias_is_named(9) && alias_is_named(1001), "and keeps what it has");
 
     want(alias_named_needs(0, 0, 1) == 0, "nothing written: no barrier");
     want(alias_named_needs(1, 0, 1) == ALIAS_AFTER_COMPUTE, "compute of an earlier encoder");
@@ -51,13 +60,27 @@ int main(void)
             inside = 1; // it writes
         }
     }
-    if (!failed) puts("alias-before: passed");
     return failed;
 }
 C
 ${CC:-cc} -std=gnu11 -O1 -Wall -Wextra -Werror -I"$root/tools/metal/bridge" "$tmp/check.c" -o "$tmp/check"
 "$tmp/check"
-# The bridge asks at both kinds of dispatch, and notes where it opens a compute encoder.
-submit="$root/tools/metal/bridge/mtl4-cmd-submit.h"
-[ "$(grep -c 'M4_ALIAS_BEFORE(o\[[08]\]);' "$submit")" = 2 ] && [ "$(grep -c 'alias_opened_at = at;' "$submit")" = 1 ] ||
-    { echo "FAILED: a dispatch in mtl4-cmd-submit.h does not ask"; exit 1; }
+# The bridge's side, read from its text.
+bridge="$root/tools/metal/bridge"
+submit="$bridge/mtl4-cmd-submit.h"
+fail() { echo "FAILED: $1"; exit 1; }
+# Both kinds of dispatch ask, for the pipeline they set next, and so before the dispatch itself.
+[ "$(grep -c 'M4_ALIAS_BEFORE(o\[' "$submit")" = 2 ] || fail "a dispatch in mtl4-cmd-submit.h does not ask"
+for o in 0 8; do
+    grep -A1 "M4_ALIAS_BEFORE(o\[$o\]);" "$submit" | tail -1 | grep -q "if (cur_cpipe != o\[$o\]) {" ||
+        fail "the dispatch of o[$o] does not ask straight before it sets its pipeline"
+done
+[ "$(grep -c 'alias_opened_at = at;' "$submit")" = 1 ] || fail "nobody notes where a compute encoder opens"
+grep -A4 'if (!ok) {' "$submit" | grep -q 'mtl4_alias_due = mtl4_alias_due_cpass = mtl4_alias_due_render = mtl4_alias_due_pass = 1;' ||
+    fail "a command buffer thrown away takes its barriers with it"
+# Both ways to release a handle forget it first.
+for f in "$root/tools/macos/metal-bridge.sh" "$bridge/release-batch.h"; do
+    awk '/alias_forget\(/ { asked = 1 } /__bridge_transfer id\)/ { if (!asked) bad = 1; n++ } END { exit bad || n != 1 }' "$f" ||
+        fail "$(basename "$f") releases a pipeline that stays named"
+done
+echo "alias-before: passed"

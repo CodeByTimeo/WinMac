@@ -37,10 +37,16 @@ impl super::Metal {
             }
             named
         });
-        if named.iter().any(|h| h.eq_ignore_ascii_case(hash)) {
+        // A prebuild hands out no pipeline.
+        if pipeline != 0 && named.iter().any(|h| h.eq_ignore_ascii_case(hash)) {
+            let mut a = super::bridge::AliasNamedArgs { pipeline, named: 0 };
             // SAFETY: the entry's struct.
-            unsafe { self.bridge.call(super::bridge::Call::AliasNamed, &mut super::bridge::AliasNamedArgs { pipeline }) };
-            tracing::info!(hash, "WINMAC_MTL4_ALIAS_BEFORE: named to the Metal library");
+            unsafe { self.bridge.call(super::bridge::Call::AliasNamed, &mut a) };
+            if a.named != 0 {
+                tracing::info!(hash, "WINMAC_MTL4_ALIAS_BEFORE: named to the Metal library");
+            } else {
+                tracing::warn!(hash, "WINMAC_MTL4_ALIAS_BEFORE: too many programs at once, this one gets no barriers");
+            }
         }
     }
 }

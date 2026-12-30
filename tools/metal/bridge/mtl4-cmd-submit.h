@@ -3656,7 +3656,11 @@ static NTSTATUS submit_mtl4_impl(struct submit_args *a) API_AVAILABLE(macos(26.0
         free(rect_offs);
 
         if (!ok) {
-            if (cb_open) [cb4 endCommandBuffer];
+            if (cb_open) {
+                [cb4 endCommandBuffer];
+                // Its barriers never run: what they were for is owed again.
+                mtl4_alias_due = mtl4_alias_due_cpass = mtl4_alias_due_render = mtl4_alias_due_pass = 1;
+            }
             if (mid_committed) {
                 u64 err_serial = ++last_serial;
                 atomic_store_explicit(&mtl4_last_serial_pub, err_serial, memory_order_release);

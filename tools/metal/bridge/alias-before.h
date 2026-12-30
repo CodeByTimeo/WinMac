@@ -10,29 +10,40 @@
 #include <stdint.h>
 
 enum { ALIAS_NAMED_MAX = 16 };
-static _Atomic uint64_t alias_named_pipes[ALIAS_NAMED_MAX];
-static _Atomic int alias_named_n;
+static _Atomic uint64_t alias_named_pipes[ALIAS_NAMED_MAX]; // 0: a free place
+static _Atomic int alias_named_n; // places ever used
+static pthread_mutex_t alias_named_lock = PTHREAD_MUTEX_INITIALIZER; // for changes
 
 // Whether `pipe` is one of the named programs' pipelines. Nothing is named with the switch off.
 static inline int alias_is_named(uint64_t pipe)
 {
-    const int n = atomic_load_explicit(&alias_named_n, memory_order_acquire);
+    const int n = pipe ? atomic_load_explicit(&alias_named_n, memory_order_acquire) : 0;
     for (int i = 0; i < n; i++)
         if (atomic_load_explicit(&alias_named_pipes[i], memory_order_relaxed) == pipe) return 1;
     return 0;
 }
 
-// Pipelines are made on several threads.
-static void alias_name(uint64_t pipe)
+// Puts `to` in the first place that holds `from`; 0 if none does. A pipeline handed out twice has two places.
+static int alias_put(uint64_t from, uint64_t to)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&lock);
-    const int n = atomic_load(&alias_named_n);
-    if (pipe && n < ALIAS_NAMED_MAX && !alias_is_named(pipe)) {
-        atomic_store(&alias_named_pipes[n], pipe);
-        atomic_store_explicit(&alias_named_n, n + 1, memory_order_release);
+    pthread_mutex_lock(&alias_named_lock);
+    int i = 0;
+    while (i < ALIAS_NAMED_MAX && atomic_load(&alias_named_pipes[i]) != from) i++;
+    if (i < ALIAS_NAMED_MAX) {
+        atomic_store(&alias_named_pipes[i], to);
+        if (i >= atomic_load(&alias_named_n)) atomic_store_explicit(&alias_named_n, i + 1, memory_order_release);
     }
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&alias_named_lock);
+    return i < ALIAS_NAMED_MAX;
+}
+
+// Pipelines are made on several threads. 0: no room, `pipe` gets no barriers.
+static int alias_name(uint64_t pipe) { return pipe && alias_put(0, pipe); }
+
+// Before any handle is released: Metal gives a released pipeline's address to another one.
+static inline void alias_forget(uint64_t handle)
+{
+    if (alias_is_named(handle)) alias_put(handle, 0);
 }
 
 // The barriers a named program needs before it: against compute work and render passes of earlier encoders whose writes
@@ -45,10 +56,11 @@ static inline unsigned alias_named_needs(int due, int due_render, int opened_her
 
 #ifdef __OBJC__
 // Entry 33.
-struct alias_named_args { uint64_t pipeline; };
+struct alias_named_args { uint64_t pipeline, named; };
 static NTSTATUS alias_named(void *p)
 {
-    alias_name(((struct alias_named_args *)p)->pipeline);
+    struct alias_named_args *a = p;
+    a->named = (uint64_t)alias_name(a->pipeline);
     return 0;
 }
 

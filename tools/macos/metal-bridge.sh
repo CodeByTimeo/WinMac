@@ -3127,6 +3127,7 @@ struct release_args { u64 handle; };
 #include "release-kind.h"
 #include "direct-textures.h"
 #include "pipeline-stats.h"
+#include "alias-before.h"
 // Bumped whenever a heap-backed texture is released or a texture heap is
 // pruned, invalidating cached "heap too full" hints in `alloc_private_texture`.
 static _Atomic u64 tex_heap_free_gen = 1;
@@ -3139,6 +3140,7 @@ static NTSTATUS release_handle(void *p)
     if (view_pool_release(a->handle)) return 0;
     conc_drop(a->handle);
     (void)ps_take(a->handle);
+    alias_forget(a->handle);
     shadowRelease(a->handle);
     pass_reuse_release(a->handle);
     @autoreleasepool {
@@ -9244,7 +9246,6 @@ static NTSTATUS archive_stats(void *p)
 
 #include "memory-writable.h" // 31
 #include "release-batch.h" // 32
-#include "alias-before.h" // 33
 __attribute__((visibility("default"))) const void *__wine_unix_call_funcs[] = {
     init_ct,
     nop_ct,

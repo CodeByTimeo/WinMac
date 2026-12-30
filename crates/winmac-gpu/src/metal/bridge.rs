@@ -403,6 +403,8 @@ pub(crate) struct ReleaseBatchArgs {
 #[repr(C)]
 pub(crate) struct AliasNamedArgs {
     pub(crate) pipeline: u64,
+    /// Set by the library: 0 where it has no room for another.
+    pub(crate) named: u64,
 }
 
 /// Set in `InitArgs::flags`: keep binary archives read-only.
